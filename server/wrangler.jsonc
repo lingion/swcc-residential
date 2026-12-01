@@ -6,5 +6,10 @@
   "compatibility_flags": [
     "nodejs_compat"
   ],
+  "triggers": {
+    "crons": [
+      "*/30 * * * *"
+    ]
+  },
   "workers_dev": true
 }

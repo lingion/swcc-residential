@@ -91,6 +91,40 @@ export default {
     }
     return json({ error: 'Not found' }, 404);
   },
+
+  async scheduled(event, env, ctx) {
+    const token = env.GITHUB_TRIGGER_TOKEN;
+    if (!token) {
+      console.error('GITHUB_TRIGGER_TOKEN is not configured; skipping scheduled dispatch');
+      return;
+    }
+
+    const repo = env.GITHUB_TRIGGER_REPO || 'lingion/swcc-residential';
+    const workflow = env.GITHUB_TRIGGER_WORKFLOW || 'deploy-gns-container.yml';
+    const endpoint = `https://api.github.com/repos/${repo}/actions/workflows/${workflow}/dispatches`;
+
+    ctx.waitUntil(
+      fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ ref: 'main' }),
+      }).then(async (res) => {
+        if (!res.ok) {
+          const text = await res.text().catch(() => '');
+          console.error(`GitHub workflow_dispatch failed: ${res.status} ${text.slice(0, 500)}`);
+          return;
+        }
+        console.log(`GitHub workflow_dispatch triggered for ${workflow} at ${new Date().toISOString()}`);
+      }).catch((err) => {
+        console.error(`GitHub workflow_dispatch error: ${err.message}`);
+      })
+    );
+  },
 };
 
 function escapeHtml(value) {

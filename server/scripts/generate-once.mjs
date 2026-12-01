@@ -7,6 +7,7 @@ import { Normalizer } from '../src/normalizer.mjs';
 import { IpIntelligence } from '../src/ip_intel.mjs';
 import { ProbeRunner } from '../src/probe_runner.mjs';
 import { Orchestrator } from '../src/orchestrator.mjs';
+import { loadResidentialConfig } from '../src/residential.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -49,7 +50,20 @@ const storage = new Storage(path.join(dataDir, 'state.sqlite3'));
 const fetcher = new SourceFetcher(path.join(root, 'config/sources.json'), runtimeSources);
 const ipIntel = new IpIntelligence(storage, settings.cache);
 const probeRunner = new ProbeRunner({ mihomoBin, ipIntel, storage, settings });
-const orchestrator = new Orchestrator({ fetcher, probeRunner, storage, mihomoBin, singboxBin, geodataDir: path.join(dataDir, 'mihomo-geodata'), settings });
+const residential = loadResidentialConfig(
+  path.join(root, 'config/residential.json'),
+  process.env.GNS_RESIDENTIAL_JSON || ''
+);
+const orchestrator = new Orchestrator({
+  fetcher,
+  probeRunner,
+  storage,
+  mihomoBin,
+  singboxBin,
+  geodataDir: path.join(dataDir, 'mihomo-geodata'),
+  settings,
+  residential,
+});
 const result = await orchestrator.generateSubscription({ forceRefresh: true, forceReprobe: true });
 const nodes = storage.getAllNodes().map((node) => ({
   ...node,

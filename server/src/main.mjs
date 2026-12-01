@@ -9,6 +9,7 @@ import { IpIntelligence } from './ip_intel.mjs';
 import { ProbeRunner } from './probe_runner.mjs';
 import { Orchestrator } from './orchestrator.mjs';
 import { createApiServer } from './api.mjs';
+import { loadResidentialConfig } from './residential.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -16,6 +17,7 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 async function main() {
   const settingsPath = path.join(ROOT_DIR, 'config', 'settings.json');
   const sourcesPath = path.join(ROOT_DIR, 'config', 'sources.json');
+  const residentialPath = path.join(ROOT_DIR, 'config', 'residential.json');
   const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
   const runtimeSources = process.env.GNS_SOURCES_JSON
     ? JSON.parse(process.env.GNS_SOURCES_JSON)
@@ -52,7 +54,16 @@ async function main() {
   const fetcher = new SourceFetcher(sourcesPath, runtimeSources);
   const ipIntel = new IpIntelligence(storage, settings.cache);
   const probeRunner = new ProbeRunner({ mihomoBin, ipIntel, storage, settings });
-  const orchestrator = new Orchestrator({ fetcher, probeRunner, storage, mihomoBin, geodataDir, settings });
+  const residential = loadResidentialConfig(residentialPath, process.env.GNS_RESIDENTIAL_JSON || '');
+  const orchestrator = new Orchestrator({
+    fetcher,
+    probeRunner,
+    storage,
+    mihomoBin,
+    geodataDir,
+    settings,
+    residential,
+  });
 
   const host = settings.server?.host || '127.0.0.1';
   const port = Number(settings.server?.port || 8089);

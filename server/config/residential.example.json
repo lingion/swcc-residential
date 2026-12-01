@@ -1,0 +1,30 @@
+{
+  "enabled": true,
+  "relay_group": "中转-测速",
+  "probe_url": "https://api.ipify.org?format=json",
+  "probe_timeout_ms": 15000,
+  "exits": [
+    {
+      "id": "01",
+      "host": "home-proxy.example.com",
+      "port": 12345,
+      "username": "replace-me",
+      "password": "replace-me",
+      "expected_ip": "203.0.113.10"
+    }
+  ],
+  "groups": {
+    "AntiGravity": ["01"],
+    "Gemini": ["01"],
+    "Google": ["01"],
+    "Claude": ["01"],
+    "GPT": ["01"],
+    "微软": ["01"],
+    "Apple": ["01"],
+    "AI-Other": ["01"],
+    "YouTube": ["01"],
+    "Telegram": ["01"],
+    "GitHub": ["01"],
+    "漏网之鱼": ["01"]
+  }
+}

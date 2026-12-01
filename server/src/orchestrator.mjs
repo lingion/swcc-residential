@@ -5,13 +5,29 @@ import { Normalizer } from './normalizer.mjs';
 import { GroupBuilder } from './groups.mjs';
 import { SingBoxBuilder } from './singbox.mjs';
 import { ConfigValidator } from './validator.mjs';
+import {
+  applyMihomoResidential,
+  applySingBoxResidential,
+  probeResidentialExits,
+  summarizeResidential,
+} from './residential.mjs';
 
 /**
  * Coordinates upstream fetch, single-flight deduplication, server-side probing,
  * structural + mihomo -t validation, and atomic cache promotion with fallback.
  */
 export class Orchestrator {
-  constructor({ fetcher, probeRunner, storage, mihomoBin, singboxBin = null, geodataDir, settings }) {
+  constructor({
+    fetcher,
+    probeRunner,
+    storage,
+    mihomoBin,
+    singboxBin = null,
+    geodataDir,
+    settings,
+    residential = null,
+    residentialProber = probeResidentialExits,
+  }) {
     this.fetcher = fetcher;
     this.probeRunner = probeRunner;
     this.storage = storage;
@@ -19,6 +35,8 @@ export class Orchestrator {
     this.singboxBin = singboxBin;
     this.geodataDir = geodataDir;
     this.settings = settings;
+    this.residential = residential;
+    this.residentialProber = residentialProber;
     this.inflight = null;
     this.lastRunStatus = {
       state: 'idle',
@@ -85,10 +103,18 @@ export class Orchestrator {
       }
 
       const probedResults = await this.probeRunner.probeAllNodes(candidateMetas, forceReprobe);
-      const config = GroupBuilder.buildFromProbedNodes(probedResults, {
+      const residentialProbes = this.residential ? await this.residentialProber(this.residential) : null;
+      const residentialStatus = this.residential
+        ? summarizeResidential(this.residential, residentialProbes)
+        : { enabled: false };
+      let config = GroupBuilder.buildFromProbedNodes(probedResults, {
         adWhitelist: this.settings.ads?.whitelist || [],
         adBlacklist: this.settings.ads?.blacklist || [],
       });
+      const legacyProxyCount = config.proxies.length;
+      if (this.residential) {
+        config = applyMihomoResidential(config, { residential: this.residential, probes: residentialProbes });
+      }
 
       const structErrors = ConfigValidator.validateStructure(config);
       if (structErrors.length > 0) {
@@ -110,10 +136,13 @@ export class Orchestrator {
         throw new Error(`Mihomo native validation failed: ${mihomoValidation.error}`);
       }
 
-      const singBoxConfig = SingBoxBuilder.buildFromProbedNodes(probedResults, {
+      let singBoxConfig = SingBoxBuilder.buildFromProbedNodes(probedResults, {
         adWhitelist: this.settings.ads?.whitelist || [],
         adBlacklist: this.settings.ads?.blacklist || [],
       });
+      if (this.residential) {
+        singBoxConfig = applySingBoxResidential(singBoxConfig, { residential: this.residential, probes: residentialProbes });
+      }
       const sbStructErrors = ConfigValidator.validateSingBoxStructure(singBoxConfig);
       if (sbStructErrors.length > 0) {
         throw new Error(`Sing-box structure audit failed: ${sbStructErrors.join('; ')}`);
@@ -134,7 +163,7 @@ export class Orchestrator {
         stale: false,
         generated_at: new Date().toISOString(),
         total_candidates: candidateMetas.length,
-        total_active_probed_nodes: config.proxies.length,
+        total_active_probed_nodes: legacyProxyCount,
         antigravity_strict_nodes: countRealMembers('AntiGravity-严选'),
         antigravity_any_nodes: countRealMembers('AntiGravity-非严选'),
         claude_strict_nodes: countRealMembers('Claude-严选'),
@@ -147,6 +176,7 @@ export class Orchestrator {
         upstream_counts: upstreamCounts,
         mihomo_validated: !mihomoValidation.skipped,
         singbox_validated: !singboxValidation.skipped,
+        residential: residentialStatus,
       };
 
       const subTtl = this.settings.cache?.upstream_ttl_seconds || 1800;

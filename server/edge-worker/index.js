@@ -52,6 +52,31 @@ function isAuthorized(request, url, env) {
   return Boolean(provided) && [env.GNS_TOKEN, env.GNS_ADMIN_TOKEN].includes(provided);
 }
 
+async function triggerGitHubWorkflow(env) {
+  const token = env.GITHUB_TRIGGER_TOKEN;
+  if (!token) {
+    throw new Error('GITHUB_TRIGGER_TOKEN is not configured');
+  }
+  const repo = env.GITHUB_TRIGGER_REPO || 'lingion/swcc-residential';
+  const workflow = env.GITHUB_TRIGGER_WORKFLOW || 'deploy-gns-container.yml';
+  const endpoint = `https://api.github.com/repos/${repo}/actions/workflows/${workflow}/dispatches`;
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ ref: 'main' }),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`GitHub workflow_dispatch failed: ${res.status} ${text.slice(0, 500)}`);
+  }
+  return res.status;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -87,39 +112,20 @@ export default {
     }
     if (path === '/admin/refresh' && request.method === 'POST') {
       if (!isAuthorized(request, url, env)) return json({ error: 'Forbidden' }, 403);
-      return json({ accepted: false, message: 'Refresh runs from GitHub Actions every 30 minutes.' }, 202);
+      try {
+        const status = await triggerGitHubWorkflow(env);
+        return json({ accepted: true, status, message: 'GitHub workflow_dispatch triggered.' }, 202);
+      } catch (err) {
+        return json({ accepted: false, error: err.message }, 500);
+      }
     }
     return json({ error: 'Not found' }, 404);
   },
 
   async scheduled(event, env, ctx) {
-    const token = env.GITHUB_TRIGGER_TOKEN;
-    if (!token) {
-      console.error('GITHUB_TRIGGER_TOKEN is not configured; skipping scheduled dispatch');
-      return;
-    }
-
-    const repo = env.GITHUB_TRIGGER_REPO || 'lingion/swcc-residential';
-    const workflow = env.GITHUB_TRIGGER_WORKFLOW || 'deploy-gns-container.yml';
-    const endpoint = `https://api.github.com/repos/${repo}/actions/workflows/${workflow}/dispatches`;
-
     ctx.waitUntil(
-      fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/vnd.github+json',
-          'X-GitHub-Api-Version': '2022-11-28',
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({ ref: 'main' }),
-      }).then(async (res) => {
-        if (!res.ok) {
-          const text = await res.text().catch(() => '');
-          console.error(`GitHub workflow_dispatch failed: ${res.status} ${text.slice(0, 500)}`);
-          return;
-        }
-        console.log(`GitHub workflow_dispatch triggered for ${workflow} at ${new Date().toISOString()}`);
+      triggerGitHubWorkflow(env).then((status) => {
+        console.log(`GitHub workflow_dispatch triggered (status ${status}) at ${new Date().toISOString()}`);
       }).catch((err) => {
         console.error(`GitHub workflow_dispatch error: ${err.message}`);
       })

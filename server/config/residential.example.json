@@ -23,6 +23,14 @@
       "expected_ip": "198.51.100.20",
       "tier": "standard",
       "region": "JP"
+    },
+    {
+      "id": "ur-01",
+      "host": "token0123.by-us-fmt-5-edge-1.bringyour.com",
+      "port": 7149,
+      "tier": "standard",
+      "region": "US",
+      "scheme": "https"
     }
   ],
   "premium_services": [

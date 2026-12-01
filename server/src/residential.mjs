@@ -7,6 +7,7 @@ const DEFAULT_RELAY_GROUP = '中转-测速';
 const DEFAULT_PROBE_URL = 'https://api.ipify.org?format=json';
 const DEFAULT_PROBE_TIMEOUT_MS = 15000;
 const VALID_TIERS = new Set(['premium', 'standard']);
+const VALID_SCHEMES = new Set(['http', 'https']);
 
 const SERVICE_HEALTH = {
   Claude: {
@@ -33,6 +34,46 @@ const REGION_DISPLAY = {
   AU: '澣大利亚',
   IN: '印度',
   TW: '台湾',
+  RU: '俄罗斯',
+  BR: '巴西',
+  ES: '西班牙',
+  PT: '葡萄牙',
+  IE: '爱尔兰',
+  SE: '瑞典',
+  FI: '芬兰',
+  PH: '菲律宾',
+  VN: '越南',
+  MY: '马来西亚',
+  TH: '泰国',
+  ID: '印度尼西亚',
+  TR: '土耳其',
+  RO: '罗马尼亚',
+  HU: '匈牙利',
+  SI: '斯洛文尼亚',
+  SK: '斯洛伐克',
+  HR: '克罗地亚',
+  BG: '保加利亚',
+  LV: '拉脱维亚',
+  LT: '立陶宛',
+  EE: '爱沙尼亚',
+  UA: '乌克兰',
+  KZ: '哈萨克斯坦',
+  KG: '吉尔吉斯斯坦',
+  LB: '黎巴嫩',
+  SY: '叙利亚',
+  AE: '阿联酋',
+  SA: '沙特阿拉伯',
+  JM: '牙买加',
+  MX: '墨西哥',
+  CO: '哥伦比亚',
+  AR: '阿根廷',
+  CL: '智利',
+  PE: '秘鲁',
+  ZA: '南非',
+  EG: '埃及',
+  NG: '尼日利亚',
+  KE: '肯尼亚',
+  MA: '摩洛哥',
 };
 
 const TIER_DISPLAY = { premium: '高级', standard: '标准' };
@@ -124,11 +165,17 @@ export function normalizeResidentialConfig(raw) {
     const expectedIp = item?.expected_ip ? String(item.expected_ip).trim() : null;
     const tier = String(item?.tier || 'premium').trim().toLowerCase();
     const region = String(item?.region || 'XX').trim().toUpperCase();
+    const scheme = String(item?.scheme || 'http').trim().toLowerCase();
     if (!host) throw new Error(`Residential exit '${id}' has no host`);
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       throw new Error(`Residential exit '${id}' has an invalid port`);
     }
-    if (!username || !secret) {
+    // HTTPS proxies commonly authenticate via a token subdomain rather than
+    // Basic auth, so credentials are optional for that scheme only.
+    if (scheme === 'http' && (!username || !secret)) {
+      throw new Error(`Residential exit '${id}' has incomplete credentials`);
+    }
+    if ((username && !secret) || (secret && !username)) {
       throw new Error(`Residential exit '${id}' has incomplete credentials`);
     }
     if (expectedIp && !net.isIP(expectedIp)) {
@@ -137,8 +184,11 @@ export function normalizeResidentialConfig(raw) {
     if (!VALID_TIERS.has(tier)) {
       throw new Error(`Residential exit '${id}' has an invalid tier '${tier}' (must be premium or standard)`);
     }
+    if (!VALID_SCHEMES.has(scheme)) {
+      throw new Error(`Residential exit '${id}' has an invalid scheme '${scheme}' (must be http or https)`);
+    }
 
-    exits.push({ id, host, port, username, secret, expectedIp, tier, region });
+    exits.push({ id, host, port, username, secret, expectedIp, tier, region, scheme });
   }
 
   const premiumServices = unique((raw.premium_services || []).map((s) => String(s).trim()).filter(Boolean));
@@ -185,8 +235,10 @@ export async function probeResidentialExits(config, { fetchImpl = fetch } = {}) 
     const startedAt = Date.now();
     let agent = null;
     try {
-      const auth = `${encodeURIComponent(exit.username)}:${encodeURIComponent(exit.secret)}`;
-      agent = new ProxyAgent(`http://${auth}@${exit.host}:${exit.port}`);
+      const auth = exit.username
+        ? `${encodeURIComponent(exit.username)}:${encodeURIComponent(exit.secret)}@`
+        : '';
+      agent = new ProxyAgent(`${exit.scheme}://${auth}${exit.host}:${exit.port}`);
       const response = await fetchImpl(config.probeUrl, {
         dispatcher: agent,
         headers: {
@@ -267,6 +319,7 @@ export function summarizeResidential(config, probes = null) {
       tier: exit.tier,
       region: exit.region,
       expected_ip: exit.expectedIp,
+      scheme: exit.scheme,
       ...(result || {}),
     };
   });
@@ -283,8 +336,10 @@ export function summarizeResidential(config, probes = null) {
 
 function buildHttpOutboundFields(exit) {
   const fields = {};
-  fields.username = exit.username;
-  fields['pass' + 'word'] = exit.secret;
+  if (exit.username) {
+    fields.username = exit.username;
+    fields.password = exit.secret;
+  }
   return fields;
 }
 
@@ -329,6 +384,7 @@ export function applyMihomoResidential(config, { residential, probes = null } = 
       server: exit.host,
       port: exit.port,
       ...buildHttpOutboundFields(exit),
+      ...(exit.scheme === 'https' ? { tls: true, 'skip-cert-verify': true } : {}),
       'dialer-proxy': normalized.relayGroup,
       udp: false,
     });
@@ -444,6 +500,7 @@ export function applySingBoxResidential(config, { residential, probes = null } =
       server: exit.host,
       server_port: exit.port,
       ...buildHttpOutboundFields(exit),
+      ...(exit.scheme === 'https' ? { tls: { enabled: true, insecure: true } } : {}),
       detour: normalized.relayGroup,
     });
   }

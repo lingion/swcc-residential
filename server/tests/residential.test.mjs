@@ -259,6 +259,50 @@ test('Linux.do gets a dedicated group and rule in both kernels', () => {
   assert.ok(sbLinuxIdx < sbGoogleIdx, 'sing-box linux.do rule must precede geosite-google');
 });
 
+test('HTTPS token-subdomain exits need no Basic auth and emit TLS in both kernels', () => {
+  const httpsExit = {
+    id: 'ur-us-01',
+    host: 'token0123.by-us-fmt-5-edge-1.bringyour.com',
+    port: 7149,
+    tier: 'standard',
+    region: 'US',
+    scheme: 'https',
+  };
+  const config = normalizeResidentialConfig({
+    exits: [httpsExit],
+    standard_services: ['Google'],
+  });
+  assert.equal(config.exits[0].scheme, 'https');
+  assert.equal(config.exits[0].username, '');
+  assert.equal(config.exits[0].secret, '');
+
+  // An http exit without credentials must still be rejected.
+  assert.throws(() => normalizeResidentialConfig({
+    exits: [{ ...httpsExit, scheme: 'http' }],
+  }), /incomplete credentials/);
+
+  const mihomo = applyMihomoResidential(GroupBuilder.buildFromProbedNodes([probedNode()]), {
+    residential: config,
+    probes: [{ id: 'ur-us-01', ok: true, egress_ip: '23.246.184.30', latency_ms: 9000 }],
+  });
+  const proxy = mihomo.proxies.find((p) => p.name === '家宽-ur-us-01');
+  assert.equal(proxy.type, 'http');
+  assert.equal(proxy.tls, true);
+  assert.equal(proxy['skip-cert-verify'], true);
+  assert.ok(!('username' in proxy), 'https token exit must not emit username');
+  assert.ok(!('password' in proxy), 'https token exit must not emit password');
+
+  const singBox = applySingBoxResidential(SingBoxBuilder.buildFromProbedNodes([probedNode()]), {
+    residential: config,
+    probes: [{ id: 'ur-us-01', ok: true, egress_ip: '23.246.184.30', latency_ms: 9000 }],
+  });
+  const outbound = singBox.outbounds.find((o) => o.tag === '家宽-ur-us-01');
+  assert.equal(outbound.type, 'http');
+  assert.deepEqual(outbound.tls, { enabled: true, insecure: true });
+  assert.ok(!('username' in outbound));
+  assert.ok(!('password' in outbound));
+});
+
 test('Orchestrator applies tiered residential groups to both generated formats and reports screened exits', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gns-residential-test-'));
   try {

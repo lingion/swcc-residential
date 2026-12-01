@@ -65,8 +65,18 @@ Linux.do 对数据中心 IP 检测严格，单独成组并走高级家宽池。�
 | `exits` | HTTP 家宽代理列表，每项包含 `id`、`host`、`port`、`username`、`password`、`expected_ip`、`tier`、`region` |
 | `tier` | `premium`（高级）或 `standard`（标准），必填 |
 | `region` | ISO 国家代码，如 `US`、`JP`、`GB`，必填；用于地区分组和命名 |
+| `scheme` | `http`（默认）或 `https`。HTTPS 代理靠子域名 token 认证，`username`/`password` 可省略 |
 | `premium_services` | 走高级池的业务分组名列表 |
 | `standard_services` | 走普通池的业务分组名列表 |
+
+### 固定出口与动态出口
+
+`expected_ip` 是可选的硬校验：设了就要求每次探测的出口 IP 完全一致，不一致的出口直接淘汰。
+evomi 这类**固定 IP** 家宽应该设。ur.io 这类**动态出口**代理同一个地址每次可能落不同 IP，
+如果设了 `expected_ip` 会把大量可用节点误杀，所以**不要设**，只校验"能拿到出口 IP"。
+
+动态出口代理的延迟通常远高于固定家宽（实测中位数 12 秒），`probe_timeout_ms` 要给到
+25000 以上，否则会在 CI 上被系统性超时淘汰。
 
 ### 追加新地区家宽
 

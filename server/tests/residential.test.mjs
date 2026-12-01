@@ -303,6 +303,24 @@ test('HTTPS token-subdomain exits need no Basic auth and emit TLS in both kernel
   assert.ok(!('password' in outbound));
 });
 
+test('region labels render as clean CJK, never mojibake', () => {
+  const exits = ['AU', 'US', 'JP', 'GB', 'SG', 'DE', 'VN', 'BR', 'AE'].map((cc, i) => exit(`r-${cc}`, `203.0.113.${i}`, 'standard', cc));
+  const output = applyMihomoResidential(GroupBuilder.buildFromProbedNodes([probedNode()]), {
+    residential: residentialConfig({ premium: [], standard: exits, premiumServices: [], standardServices: ['Google'] }),
+    probes: allPassed(exits),
+  });
+  const regionGroups = output['proxy-groups']
+    .filter((g) => /^家宽-.+标准-自动$/.test(g.name) && g.name !== '家宽-标准-自动')
+    .map((g) => g.name);
+  assert.equal(regionGroups.length, exits.length);
+  for (const name of regionGroups) {
+    const label = name.replace(/^家宽-/, '').replace(/标准-自动$/, '');
+    assert.ok(label.length > 0, `empty region label in ${name}`);
+    assert.ok([...label].every((ch) => /[\u4e00-\u9fff]/.test(ch)), `non-CJK region label in ${name}`);
+  }
+  assert.ok(regionGroups.includes('家宽-澳大利亚标准-自动'), 'AU must render as 澳大利亚, not mojibake');
+});
+
 test('Orchestrator applies tiered residential groups to both generated formats and reports screened exits', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gns-residential-test-'));
   try {

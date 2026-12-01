@@ -31,7 +31,7 @@ const REGION_DISPLAY = {
   CA: '加拿大',
   FR: '法国',
   NL: '荷兰',
-  AU: '澣大利亚',
+  AU: '澳大利亚',
   IN: '印度',
   TW: '台湾',
   RU: '俄罗斯',

@@ -53,6 +53,8 @@
 
 Linux.do 对数据中心 IP 检测严格，单独成组并走高级家宽池。规则 `DOMAIN-SUFFIX,linux.do` 放在 YouTube/Google 宽泛规则**之前**，避免被先匹配。它同时存在于 Mihomo 和 sing-box 两套配置里。
 
+Gemini Android APP 的 `robinfrontend-pa.googleapis.com`、`signaler-pa.googleapis.com`、`play-fe.googleapis.com`、`android.googleapis.com`、Firebase 安装与日志接口等后端域名也单独前置到 Gemini 规则，避免落入普通 Google 或 FCM 直连。
+
 ## Meta
 
 Facebook、Instagram、Threads 对数据中心 IP 同样严格，新增独立 `Meta` 业务组并走高级家宽池。规则包括 `GEOSITE,facebook`、`facebook.com`、`fbcdn.net`、`instagram.com`、`cdninstagram.com`、`threads.net` 和关键字 `threads`，放在宽泛 Google 规则之前。Mihomo 与 sing-box 均有对应规则。

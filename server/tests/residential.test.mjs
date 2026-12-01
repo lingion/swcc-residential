@@ -267,6 +267,8 @@ test('Meta gets a dedicated group and rules in both kernels', () => {
   assert.ok(mihomo.rules.includes('DOMAIN-SUFFIX,facebook.com,Meta'));
   assert.ok(mihomo.rules.includes('DOMAIN-SUFFIX,instagram.com,Meta'));
   assert.ok(mihomo.rules.includes('DOMAIN-SUFFIX,threads.net,Meta'));
+  assert.ok(mihomo.rules.includes('DOMAIN-SUFFIX,robinfrontend-pa.googleapis.com,Gemini'));
+  assert.ok(mihomo.rules.includes('DOMAIN-SUFFIX,firebaseinstallations.googleapis.com,Gemini'));
   const metaRuleIdx = mihomo.rules.indexOf('DOMAIN-SUFFIX,facebook.com,Meta');
   const googleIdx = mihomo.rules.indexOf('GEOSITE,google,Google');
   assert.ok(metaRuleIdx < googleIdx, 'Meta rules must precede the broad Google rule');
@@ -275,6 +277,8 @@ test('Meta gets a dedicated group and rules in both kernels', () => {
   assert.ok(singBox.outbounds.some((outbound) => outbound.tag === 'Meta'));
   const sbRule = singBox.route.rules.find((rule) => (rule.domain_suffix || []).includes('instagram.com'));
   assert.equal(sbRule.outbound, 'Meta');
+  const sbGeminiAppRule = singBox.route.rules.find((rule) => (rule.domain_suffix || []).includes('robinfrontend-pa.googleapis.com'));
+  assert.equal(sbGeminiAppRule.outbound, 'Gemini');
   assert.ok(singBox.route.rules.some((rule) => (rule.rule_set || []).includes('geosite-facebook')));
   const sbGoogleIdx = singBox.route.rules.findIndex((rule) => (rule.rule_set || []).includes('geosite-google'));
   const sbMetaIdx = singBox.route.rules.indexOf(sbRule);

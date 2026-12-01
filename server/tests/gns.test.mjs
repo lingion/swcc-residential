@@ -94,6 +94,25 @@ test('GroupBuilder & ConfigValidator enforce zero DIRECT leakage and grade rules
   assert.ok(!geminiStrictGrp.proxies.some((p) => p.includes('HiNet')));
   assert.ok(!geminiGrp.proxies.includes('DIRECT'));
 
+  const geminiAppDomains = [
+    'robinfrontend-pa.googleapis.com',
+    'signaler-pa.googleapis.com',
+    'play-fe.googleapis.com',
+    'play.googleapis.com',
+    'android.googleapis.com',
+    'firebaselogging.googleapis.com',
+    'notifications-ueeshp-pa.googleapis.com',
+    'firebaseinstallations.googleapis.com',
+  ];
+  for (const domain of geminiAppDomains) {
+    assert.ok(cfg.rules.includes(`DOMAIN-SUFFIX,${domain},Gemini`), `${domain} must use Gemini`);
+  }
+  const firstAppRule = cfg.rules.indexOf('DOMAIN-SUFFIX,robinfrontend-pa.googleapis.com,Gemini');
+  const fcmRule = cfg.rules.indexOf('DOMAIN-SUFFIX,firebaseinstallations.googleapis.com,Gemini');
+  const broadGoogleRule = cfg.rules.indexOf('GEOSITE,google,Google');
+  assert.ok(firstAppRule < broadGoogleRule, 'Gemini app domains must precede broad Google');
+  assert.ok(fcmRule < broadGoogleRule, 'Gemini app domains must precede FCM and broad Google');
+
   // Ad whitelist precedes blacklist & GEOSITE ads
   const wlIdx = cfg.rules.indexOf('DOMAIN-SUFFIX,safe.example.com,国内直连');
   const blIdx = cfg.rules.indexOf('DOMAIN-SUFFIX,ads.example.com,广告拦截');

@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "gns-edge",
+  "name": "gns-residential",
   "main": "edge-worker/index.js",
   "compatibility_date": "2026-11-26",
   "compatibility_flags": [

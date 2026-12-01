@@ -1,4 +1,4 @@
-name: Deploy Gemini Node Selector Edge
+name: Deploy SWCC Residential Edge
 
 on:
   push:
@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: deploy-gns-container
+  group: deploy-gns-residential
   cancel-in-progress: true
 
 permissions:
@@ -72,6 +72,7 @@ jobs:
           GNS_TOKEN: ${{ secrets.GNS_TOKEN }}
           GNS_ADMIN_TOKEN: ${{ secrets.GNS_ADMIN_TOKEN }}
           GNS_SOURCES_JSON: ${{ secrets.GNS_SOURCES_JSON }}
+          GNS_RESIDENTIAL_JSON: ${{ secrets.GNS_RESIDENTIAL_JSON }}
           GNS_AI_STUDIO_API_KEY: ${{ secrets.GNS_AI_STUDIO_API_KEY }}
           GNS_ANTIGRAVITY_TOKEN: ${{ secrets.GNS_ANTIGRAVITY_TOKEN }}
         run: |
@@ -105,6 +106,7 @@ jobs:
           GNS_TOKEN: ${{ secrets.GNS_TOKEN }}
           GNS_ADMIN_TOKEN: ${{ secrets.GNS_ADMIN_TOKEN }}
           GNS_SOURCES_JSON: ${{ secrets.GNS_SOURCES_JSON }}
+          GNS_RESIDENTIAL_JSON: ${{ secrets.GNS_RESIDENTIAL_JSON }}
           GNS_AI_STUDIO_API_KEY: ${{ secrets.GNS_AI_STUDIO_API_KEY }}
           GNS_ANTIGRAVITY_TOKEN: ${{ secrets.GNS_ANTIGRAVITY_TOKEN }}
         run: |
@@ -122,5 +124,6 @@ jobs:
           put_secret GNS_TOKEN "$GNS_TOKEN"
           put_secret GNS_ADMIN_TOKEN "$GNS_ADMIN_TOKEN"
           put_secret GNS_SOURCES_JSON "$GNS_SOURCES_JSON"
+          put_secret GNS_RESIDENTIAL_JSON "$GNS_RESIDENTIAL_JSON"
           put_secret GNS_AI_STUDIO_API_KEY "$GNS_AI_STUDIO_API_KEY"
           put_secret GNS_ANTIGRAVITY_TOKEN "$GNS_ANTIGRAVITY_TOKEN"

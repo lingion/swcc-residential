@@ -330,6 +330,11 @@ export class GroupBuilder {
         type: 'select',
         proxies: ['节点选择', '自动选择', ...allProxyNames],
       },
+      {
+        name: 'Linux.do',
+        type: 'select',
+        proxies: ['节点选择', '自动选择', ...allProxyNames],
+      },
     ];
 
     // Geographic Groups (strictly from real probed egress IP)
@@ -515,6 +520,10 @@ export class GroupBuilder {
       'DOMAIN-SUFFIX,android.apis.google.com,FCM',
       'DOMAIN-SUFFIX,device-provisioning.googleapis.com,FCM',
 
+
+      // Linux.do is strict about datacenter IPs; routed before the broad
+      // Google rules so it reaches its dedicated residential-backed group.
+      'DOMAIN-SUFFIX,linux.do,Linux.do',
 
       // 3. Streaming / Loosest Google (verified Google-reachable only) / Dev
       'GEOSITE,youtube,YouTube',

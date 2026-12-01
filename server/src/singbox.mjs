@@ -491,6 +491,12 @@ export class SingBoxBuilder {
         outbounds: ['节点选择', '自动选择', ...allProxyTags],
         default: '节点选择',
       },
+      {
+        type: 'selector',
+        tag: 'Linux.do',
+        outbounds: ['节点选择', '自动选择', ...allProxyTags],
+        default: '节点选择',
+      },
     ];
 
     for (const [cc, list] of countryGroups.entries()) {
@@ -719,6 +725,10 @@ export class SingBoxBuilder {
         ],
         outbound: 'FCM',
       },
+
+      // Linux.do is strict about datacenter IPs; routed before the broad
+      // Google rules so it reaches its dedicated residential-backed group.
+      { domain_suffix: ['linux.do'], outbound: 'Linux.do' },
 
       // 8. YouTube / Google / Telegram / GitHub
       { rule_set: ['geosite-youtube'], outbound: 'YouTube' },

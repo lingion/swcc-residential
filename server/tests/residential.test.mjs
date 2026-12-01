@@ -44,122 +44,176 @@ function probedNode(overrides = {}) {
   };
 }
 
-function residentialConfig() {
+function exit(id, ip, tier, region) {
+  return {
+    id,
+    host: `${tier}-${id}.example.com`,
+    port: 12345,
+    username: 'user',
+    password: `secret-${id}`,
+    expected_ip: ip,
+    tier,
+    region,
+  };
+}
+
+const premiumExits = [
+  exit('129', '74.1.97.129', 'premium', 'US'),
+  exit('130', '74.1.97.130', 'premium', 'US'),
+];
+
+const standardExits = [
+  exit('jp-01', '198.51.100.1', 'standard', 'JP'),
+  exit('jp-02', '198.51.100.2', 'standard', 'JP'),
+  exit('gb-01', '203.0.113.1', 'standard', 'GB'),
+];
+
+function residentialConfig({ premium = premiumExits, standard = standardExits, premiumServices, standardServices } = {}) {
   return normalizeResidentialConfig({
     enabled: true,
     relay_group: '中转-测速',
-    exits: [
-      {
-        id: '01',
-        host: 'home-one.example.com',
-        port: 12345,
-        username: 'user',
-        password: 'secret-one',
-        expected_ip: '74.1.97.129',
-      },
-      {
-        id: '02',
-        host: 'home-two.example.com',
-        port: 12345,
-        username: 'user',
-        password: 'secret-two',
-        expected_ip: '74.1.97.130',
-      },
-    ],
-    groups: {
-      GPT: ['01'],
-      Gemini: ['02'],
-      '漏网之鱼': ['01'],
-    },
+    exits: [...premium, ...standard],
+    premium_services: premiumServices || ['AntiGravity', 'Gemini', 'Claude', 'GPT', 'Linux.do'],
+    standard_services: standardServices || ['Google', '微软', 'Apple', 'AI-Other', 'YouTube', 'Telegram', 'GitHub', '漏网之鱼'],
   });
 }
 
-const passedProbes = [
-  { id: '01', ok: true, egress_ip: '74.1.97.129', latency_ms: 20 },
-  { id: '02', ok: true, egress_ip: '74.1.97.130', latency_ms: 30 },
-];
+function allPassed(exits) {
+  return exits.map((e) => ({ id: e.id, ok: true, egress_ip: e.expected_ip, latency_ms: 20 }));
+}
 
-test('Residential config keeps credentials out of status and rejects incomplete exits', () => {
+test('Residential config validates tiers, keeps credentials out of status, rejects incomplete exits', () => {
   const config = residentialConfig();
-  const status = summarizeResidential(config, passedProbes);
-  assert.equal(status.passed_exits, 2);
-  assert.equal(status.groups.GPT[0], '01');
-  assert.ok(!JSON.stringify(status).includes('secret-one'));
-  assert.ok(!JSON.stringify(status).includes('secret-two'));
+  assert.equal(config.exits.length, 5);
+  assert.equal(config.exits.filter((e) => e.tier === 'premium').length, 2);
+  assert.equal(config.exits.filter((e) => e.tier === 'standard').length, 3);
+
+  const status = summarizeResidential(config, allPassed([...premiumExits, ...standardExits]));
+  assert.equal(status.passed_exits, 5);
+  assert.ok(status.premium_services.includes('Linux.do'));
+  assert.ok(!JSON.stringify(status).includes('secret-129'));
+  assert.ok(!JSON.stringify(status).includes('secret-jp-01'));
 
   assert.throws(() => normalizeResidentialConfig({
     exits: [{ id: '01', host: 'home.example.com', port: 12345, username: 'user' }],
   }), /incomplete credentials/);
+  assert.throws(() => normalizeResidentialConfig({
+    exits: [{ ...exit('01', '1.2.3.4', 'ultra', 'US') }],
+  }), /invalid tier/);
 });
 
-test('Mihomo residential mode chains home exits through the relay test group and preserves legacy fallback', () => {
+test('Mihomo builds premium/standard tier groups, nested region auto-selection, and per-service fallback', () => {
   const config = GroupBuilder.buildFromProbedNodes([probedNode()]);
   const output = applyMihomoResidential(config, {
     residential: residentialConfig(),
-    probes: passedProbes,
+    probes: allPassed([...premiumExits, ...standardExits]),
   });
 
   const byName = (name) => output['proxy-groups'].find((group) => group.name === name);
-  const home = output.proxies.find((proxy) => proxy.name === '家宽-01');
-  assert.equal(home.type, 'http');
-  assert.equal(home['dialer-proxy'], '中转-测速');
-  assert.equal(home.udp, false);
-  assert.equal(byName('中转-测速').type, 'url-test');
-  assert.ok(!byName('中转-测速').proxies.includes('家宽-01'));
 
+  const premiumHome = output.proxies.find((proxy) => proxy.name === '家宽-129');
+  assert.equal(premiumHome.type, 'http');
+  assert.equal(premiumHome['dialer-proxy'], '中转-测速');
+  assert.equal(premiumHome.udp, false);
+  assert.equal(byName('中转-测速').type, 'url-test');
+  assert.ok(!byName('中转-测速').proxies.includes('家宽-129'));
+
+  // Premium: single region (US) -> the region group IS the tier top, no extra wrapper.
+  assert.deepEqual(byName('家宽-美国高级-自动').proxies, ['家宽-129', '家宽-130']);
+  assert.ok(!byName('家宽-高级-自动'), 'single-region premium tier must not add a redundant wrapper');
+
+  // Standard: multi-region -> one url-test per region, plus a top url-test over the region winners.
+  assert.deepEqual(byName('家宽-日本标准-自动').proxies, ['家宽-jp-01', '家宽-jp-02']);
+  assert.deepEqual(byName('家宽-英国标准-自动').proxies, ['家宽-gb-01']);
+  assert.deepEqual(byName('家宽-标准-自动').proxies.sort(), ['家宽-日本标准-自动', '家宽-英国标准-自动'].sort());
+
+  // Premium-only service: pool = premium top, then legacy members.
   assert.equal(byName('GPT').proxies[0], '家宽-GPT-保底');
-  assert.deepEqual(byName('家宽-GPT').proxies, ['家宽-01']);
-  assert.deepEqual(byName('家宽-GPT-保底').proxies.slice(0, 2), ['家宽-GPT', 'GPT-严选自动']);
+  assert.deepEqual(byName('家宽-GPT-保底').proxies.slice(0, 2), ['家宽-美国高级-自动', 'GPT-严选自动']);
   assert.equal(byName('家宽-GPT-保底')['expected-status'], '401');
   assert.equal(byName('家宽-GPT-保底').lazy, false);
 
-  assert.equal(byName('Gemini').proxies[0], '家宽-Gemini-保底');
-  assert.deepEqual(byName('家宽-Gemini').proxies, ['家宽-02']);
-  assert.equal(byName('家宽-Gemini-保底').url, 'https://www.gstatic.com/generate_204');
+  // Standard-only service: pool = standard top (multi-region wrapper), then legacy members.
+  assert.equal(byName('Google').proxies[0], '家宽-Google-保底');
+  assert.deepEqual(byName('家宽-Google-保底').proxies.slice(0, 2), ['家宽-标准-自动', 'Google-严选自动']);
 
-  assert.equal(byName('漏网之鱼').proxies[0], '家宽-漏网之鱼-保底');
+  // Linux.do is a premium service with its own dedicated group.
+  assert.equal(byName('Linux.do').proxies[0], '家宽-Linux.do-保底');
+  assert.deepEqual(byName('家宽-Linux.do-保底').proxies.slice(0, 2), ['家宽-美国高级-自动', '节点选择']);
+
   assert.deepEqual(ConfigValidator.validateStructure(output), []);
 });
 
-test('Mihomo residential mode leaves legacy groups untouched when every mapped home probe fails', () => {
+test('A service assigned to both tiers gets premium first, then standard, then legacy', () => {
   const config = GroupBuilder.buildFromProbedNodes([probedNode()]);
-  const beforeGpt = structuredClone(config['proxy-groups'].find((group) => group.name === 'GPT'));
-  const failed = [
-    { id: '01', ok: false, error: 'timeout' },
-    { id: '02', ok: false, error: 'timeout' },
-  ];
+  const output = applyMihomoResidential(config, {
+    residential: residentialConfig({
+      premiumServices: ['Claude'],
+      standardServices: ['Claude'],
+    }),
+    probes: allPassed([...premiumExits, ...standardExits]),
+  });
+  const byName = (name) => output['proxy-groups'].find((group) => group.name === name);
+  assert.deepEqual(byName('家宽-Claude-保底').proxies.slice(0, 3), ['家宽-美国高级-自动', '家宽-标准-自动', 'Claude-严选自动']);
+  assert.deepEqual(ConfigValidator.validateStructure(output), []);
+});
+
+test('Mihomo leaves every group untouched when every home probe fails (native nodes direct)', () => {
+  const config = GroupBuilder.buildFromProbedNodes([probedNode()]);
+  const before = structuredClone(config['proxy-groups']);
+  const failed = [...premiumExits, ...standardExits].map((e) => ({ id: e.id, ok: false, error: 'timeout' }));
   const output = applyMihomoResidential(config, {
     residential: residentialConfig(),
     probes: failed,
   });
 
-  assert.deepEqual(output['proxy-groups'].find((group) => group.name === 'GPT'), beforeGpt);
+  assert.deepEqual(output['proxy-groups'], before);
   assert.ok(!output.proxies.some((proxy) => proxy.name.startsWith('家宽-')));
   assert.ok(!output['proxy-groups'].some((group) => group.name.startsWith('家宽-')));
   assert.deepEqual(ConfigValidator.validateStructure(output), []);
 });
 
-test('sing-box residential mode adds HTTP detours, home groups, and automatic legacy fallback', () => {
+test('Mihomo skips a service whose only assigned tier has no passing exits', () => {
+  const config = GroupBuilder.buildFromProbedNodes([probedNode()]);
+  const beforeGoogle = structuredClone(config['proxy-groups'].find((group) => group.name === 'Google'));
+  const probes = [
+    ...allPassed(premiumExits),
+    ...standardExits.map((e) => ({ id: e.id, ok: false, error: 'timeout' })),
+  ];
+  const output = applyMihomoResidential(config, { residential: residentialConfig(), probes });
+
+  const byName = (name) => output['proxy-groups'].find((group) => group.name === name);
+  assert.deepEqual(byName('Google'), beforeGoogle, 'standard-only service must stay on legacy when standard tier is dead');
+  assert.ok(!output['proxy-groups'].some((group) => group.name.startsWith('家宽-标准')));
+  assert.equal(byName('GPT').proxies[0], '家宽-GPT-保底', 'premium service still gets its pool');
+  assert.deepEqual(ConfigValidator.validateStructure(output), []);
+});
+
+test('sing-box mirrors the tier/region nesting and per-service fallback', () => {
   const config = SingBoxBuilder.buildFromProbedNodes([probedNode()]);
   const output = applySingBoxResidential(config, {
     residential: residentialConfig(),
-    probes: passedProbes,
+    probes: allPassed([...premiumExits, ...standardExits]),
   });
 
   const byTag = (tag) => output.outbounds.find((outbound) => outbound.tag === tag);
-  assert.equal(byTag('家宽-01').type, 'http');
-  assert.equal(byTag('家宽-01').detour, '中转-测速');
-  assert.equal(byTag('家宽-01').username, 'user');
+  assert.equal(byTag('家宽-129').type, 'http');
+  assert.equal(byTag('家宽-129').detour, '中转-测速');
   assert.equal(byTag('中转-测速').type, 'urltest');
 
+  assert.deepEqual(byTag('家宽-美国高级-自动').outbounds, ['家宽-129', '家宽-130']);
+  assert.deepEqual(byTag('家宽-日本标准-自动').outbounds, ['家宽-jp-01', '家宽-jp-02']);
+  assert.deepEqual(byTag('家宽-标准-自动').outbounds.sort(), ['家宽-日本标准-自动', '家宽-英国标准-自动'].sort());
+
   assert.equal(byTag('GPT').default, '家宽-GPT-保底');
-  assert.deepEqual(byTag('家宽-GPT').outbounds, ['家宽-01']);
-  assert.deepEqual(byTag('家宽-GPT-保底').outbounds.slice(0, 2), ['家宽-GPT', 'GPT-严选自动']);
-  assert.equal(byTag('Gemini').default, '家宽-Gemini-保底');
+  assert.deepEqual(byTag('家宽-GPT-保底').outbounds.slice(0, 2), ['家宽-美国高级-自动', 'GPT-严选自动']);
+  assert.equal(byTag('Google').default, '家宽-Google-保底');
+  assert.deepEqual(byTag('家宽-Google-保底').outbounds.slice(0, 2), ['家宽-标准-自动', 'Google-严选自动']);
+  assert.equal(byTag('Linux.do').default, '家宽-Linux.do-保底');
   assert.deepEqual(ConfigValidator.validateSingBoxStructure(output), []);
 });
 
-test('sing-box residential mode rebuilds an empty hard pool route around the home fallback', () => {
+test('sing-box rebuilds an empty hard pool route around the home fallback', () => {
   const config = SingBoxBuilder.buildFromProbedNodes([probedNode({
     antigravity_tier: 'FAIL',
     gemini_tier: 'FAIL',
@@ -170,29 +224,42 @@ test('sing-box residential mode rebuilds an empty hard pool route around the hom
   assert.ok(!config.outbounds.some((outbound) => outbound.tag === 'AntiGravity'));
 
   const output = applySingBoxResidential(config, {
-    residential: normalizeResidentialConfig({
-      exits: [{
-        id: '01',
-        host: 'home.example.com',
-        port: 12345,
-        username: 'user',
-        password: 'secret',
-      }],
-      groups: { AntiGravity: ['01'] },
+    residential: residentialConfig({
+      standard: [],
+      premiumServices: ['AntiGravity'],
+      standardServices: [],
     }),
-    probes: [{ id: '01', ok: true, egress_ip: '74.1.97.129', latency_ms: 20 }],
+    probes: allPassed(premiumExits),
   });
 
   const anti = output.outbounds.find((outbound) => outbound.tag === 'AntiGravity');
   assert.ok(anti);
-  assert.deepEqual(anti.outbounds, ['家宽-AntiGravity']);
+  assert.deepEqual(anti.outbounds, ['家宽-AntiGravity-保底']);
   const rule = output.route.rules.find((item) => (item.domain_suffix || []).includes('cloudaicompanion.googleapis.com'));
   assert.equal(rule.outbound, 'AntiGravity');
   assert.equal(rule.action, undefined);
   assert.deepEqual(ConfigValidator.validateSingBoxStructure(output), []);
 });
 
-test('Orchestrator applies residential groups to both generated formats and reports screened exits', async () => {
+test('Linux.do gets a dedicated group and rule in both kernels', () => {
+  const mihomo = GroupBuilder.buildFromProbedNodes([probedNode()]);
+  const mihomoGroup = mihomo['proxy-groups'].find((group) => group.name === 'Linux.do');
+  assert.ok(mihomoGroup, 'mihomo must expose a Linux.do group');
+  assert.ok(mihomo.rules.includes('DOMAIN-SUFFIX,linux.do,Linux.do'));
+  const linuxRuleIdx = mihomo.rules.indexOf('DOMAIN-SUFFIX,linux.do,Linux.do');
+  const googleIdx = mihomo.rules.indexOf('GEOSITE,google,Google');
+  assert.ok(linuxRuleIdx < googleIdx, 'linux.do rule must precede the broad Google rule');
+
+  const singBox = SingBoxBuilder.buildFromProbedNodes([probedNode()]);
+  assert.ok(singBox.outbounds.some((outbound) => outbound.tag === 'Linux.do'));
+  const sbRule = singBox.route.rules.find((rule) => (rule.domain_suffix || []).includes('linux.do'));
+  assert.equal(sbRule.outbound, 'Linux.do');
+  const sbGoogleIdx = singBox.route.rules.findIndex((rule) => (rule.rule_set || []).includes('geosite-google'));
+  const sbLinuxIdx = singBox.route.rules.indexOf(sbRule);
+  assert.ok(sbLinuxIdx < sbGoogleIdx, 'sing-box linux.do rule must precede geosite-google');
+});
+
+test('Orchestrator applies tiered residential groups to both generated formats and reports screened exits', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gns-residential-test-'));
   try {
     const storage = new Storage(path.join(tmpDir, 'state.sqlite3'));
@@ -214,10 +281,7 @@ test('Orchestrator applies residential groups to both generated formats and repo
     };
     const probeRunner = {
       async probeAllNodes(metas) {
-        return metas.map((meta) => ({
-          ...probedNode(),
-          meta,
-        }));
+        return metas.map((meta) => ({ ...probedNode(), meta }));
       },
     };
     const orchestrator = new Orchestrator({
@@ -229,16 +293,20 @@ test('Orchestrator applies residential groups to both generated formats and repo
       geodataDir: tmpDir,
       settings: { cache: { upstream_ttl_seconds: 60 }, ads: {} },
       residential: residentialConfig(),
-      residentialProber: async () => passedProbes,
+      residentialProber: async () => allPassed([...premiumExits, ...standardExits]),
     });
 
     const result = await orchestrator.generateSubscription({ forceRefresh: true });
     assert.ok(result.yaml.includes('name: 家宽-GPT-保底'));
+    assert.ok(result.yaml.includes('name: 家宽-美国高级-自动'));
+    assert.ok(result.yaml.includes('name: 家宽-标准-自动'));
     assert.ok(result.yaml.includes('dialer-proxy: 中转-测速'));
+    assert.ok(result.yaml.includes('DOMAIN-SUFFIX,linux.do,Linux.do'));
     assert.ok(result.singbox.includes('"tag": "家宽-GPT-保底"'));
     assert.ok(result.singbox.includes('"detour": "中转-测速"'));
-    assert.equal(result.meta.residential.passed_exits, 2);
-    assert.equal(result.meta.residential.configured_exits, 2);
+    assert.equal(result.meta.residential.passed_exits, 5);
+    assert.equal(result.meta.residential.configured_exits, 5);
+    assert.ok(result.meta.residential.premium_services.includes('Linux.do'));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

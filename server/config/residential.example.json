@@ -10,21 +10,36 @@
       "port": 12345,
       "username": "replace-me",
       "password": "replace-me",
-      "expected_ip": "203.0.113.10"
+      "expected_ip": "203.0.113.10",
+      "tier": "premium",
+      "region": "US"
+    },
+    {
+      "id": "jp-01",
+      "host": "jp-proxy.example.com",
+      "port": 12345,
+      "username": "replace-me",
+      "password": "replace-me",
+      "expected_ip": "198.51.100.20",
+      "tier": "standard",
+      "region": "JP"
     }
   ],
-  "groups": {
-    "AntiGravity": ["01"],
-    "Gemini": ["01"],
-    "Google": ["01"],
-    "Claude": ["01"],
-    "GPT": ["01"],
-    "微软": ["01"],
-    "Apple": ["01"],
-    "AI-Other": ["01"],
-    "YouTube": ["01"],
-    "Telegram": ["01"],
-    "GitHub": ["01"],
-    "漏网之鱼": ["01"]
-  }
+  "premium_services": [
+    "AntiGravity",
+    "Gemini",
+    "Claude",
+    "GPT",
+    "Linux.do"
+  ],
+  "standard_services": [
+    "Google",
+    "AI-Other",
+    "微软",
+    "Apple",
+    "YouTube",
+    "Telegram",
+    "GitHub",
+    "漏网之鱼"
+  ]
 }

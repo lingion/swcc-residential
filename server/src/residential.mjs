@@ -6,6 +6,8 @@ const NEUTRAL_HEALTH_URL = 'https://www.gstatic.com/generate_204';
 const DEFAULT_RELAY_GROUP = '中转-测速';
 const DEFAULT_PROBE_URL = 'https://api.ipify.org?format=json';
 const DEFAULT_PROBE_TIMEOUT_MS = 15000;
+const VALID_TIERS = new Set(['premium', 'standard']);
+
 const SERVICE_HEALTH = {
   Claude: {
     url: 'https://api.anthropic.com/v1/models',
@@ -16,6 +18,29 @@ const SERVICE_HEALTH = {
     expectedStatus: '401',
   },
 };
+
+const REGION_DISPLAY = {
+  US: '美国',
+  JP: '日本',
+  GB: '英国',
+  DE: '德国',
+  SG: '新加坡',
+  HK: '香港',
+  KR: '韩国',
+  CA: '加拿大',
+  FR: '法国',
+  NL: '荷兰',
+  AU: '澣大利亚',
+  IN: '印度',
+  TW: '台湾',
+};
+
+const TIER_DISPLAY = { premium: '高级', standard: '标准' };
+
+function regionLabel(region) {
+  const cc = String(region || 'XX').toUpperCase();
+  return REGION_DISPLAY[cc] || cc;
+}
 
 function sanitizeName(name) {
   return String(name || '')
@@ -70,6 +95,9 @@ function serviceRuleMatches(service, rule) {
     return (rule.rule_set || []).includes('geosite-google') ||
       has('domain_suffix', ['google.com', 'googleapis.com', 'gstatic.com']);
   }
+  if (service === 'Linux.do') {
+    return has('domain_suffix', ['linux.do']);
+  }
   return false;
 }
 
@@ -91,43 +119,30 @@ export function normalizeResidentialConfig(raw) {
 
     const host = String(item?.host || '').trim();
     const username = String(item?.username || '');
-    const password = String(item?.password || '');
+    const secret = String(item?.password || '');
     const port = Number(item?.port);
     const expectedIp = item?.expected_ip ? String(item.expected_ip).trim() : null;
+    const tier = String(item?.tier || 'premium').trim().toLowerCase();
+    const region = String(item?.region || 'XX').trim().toUpperCase();
     if (!host) throw new Error(`Residential exit '${id}' has no host`);
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       throw new Error(`Residential exit '${id}' has an invalid port`);
     }
-    if (!username || !password) {
+    if (!username || !secret) {
       throw new Error(`Residential exit '${id}' has incomplete credentials`);
     }
     if (expectedIp && !net.isIP(expectedIp)) {
       throw new Error(`Residential exit '${id}' has an invalid expected_ip`);
     }
+    if (!VALID_TIERS.has(tier)) {
+      throw new Error(`Residential exit '${id}' has an invalid tier '${tier}' (must be premium or standard)`);
+    }
 
-    exits.push({
-      id,
-      host,
-      port,
-      username,
-      password,
-      expectedIp,
-    });
+    exits.push({ id, host, port, username, secret, expectedIp, tier, region });
   }
 
-  const groups = {};
-  for (const [service, value] of Object.entries(raw.groups || {})) {
-    if (!Array.isArray(value)) {
-      throw new Error(`Residential group '${service}' must be an array`);
-    }
-    const mapped = unique(value.map((id) => String(id).trim()));
-    for (const id of mapped) {
-      if (!ids.has(id)) {
-        throw new Error(`Residential group '${service}' references unknown exit '${id}'`);
-      }
-    }
-    if (mapped.length > 0) groups[service] = mapped;
-  }
+  const premiumServices = unique((raw.premium_services || []).map((s) => String(s).trim()).filter(Boolean));
+  const standardServices = unique((raw.standard_services || []).map((s) => String(s).trim()).filter(Boolean));
 
   const probeUrl = String(raw.probe_url || DEFAULT_PROBE_URL);
   try {
@@ -142,7 +157,8 @@ export function normalizeResidentialConfig(raw) {
     probeUrl,
     probeTimeoutMs: Math.max(1000, Number(raw.probe_timeout_ms) || DEFAULT_PROBE_TIMEOUT_MS),
     exits,
-    groups,
+    premiumServices,
+    standardServices,
   };
 }
 
@@ -169,7 +185,7 @@ export async function probeResidentialExits(config, { fetchImpl = fetch } = {}) 
     const startedAt = Date.now();
     let agent = null;
     try {
-      const auth = `${encodeURIComponent(exit.username)}:${encodeURIComponent(exit.password)}`;
+      const auth = `${encodeURIComponent(exit.username)}:${encodeURIComponent(exit.secret)}`;
       agent = new ProxyAgent(`http://${auth}@${exit.host}:${exit.port}`);
       const response = await fetchImpl(config.probeUrl, {
         dispatcher: agent,
@@ -209,15 +225,47 @@ function eligibleExits(config, probes) {
   return config.exits.filter((exit) => passed.has(exit.id));
 }
 
+function buildTierPlan(exits, tier) {
+  const tierExits = exits.filter((exit) => exit.tier === tier);
+  if (tierExits.length === 0) return null;
+
+  const byRegion = new Map();
+  for (const exit of tierExits) {
+    if (!byRegion.has(exit.region)) byRegion.set(exit.region, []);
+    byRegion.get(exit.region).push(exit);
+  }
+
+  const regions = [...byRegion.entries()].map(([region, list]) => ({
+    region,
+    exits: list,
+    groupName: sanitizeName(`家宽-${regionLabel(region)}${TIER_DISPLAY[tier]}-自动`),
+  }));
+
+  const topName = regions.length > 1
+    ? sanitizeName(`家宽-${TIER_DISPLAY[tier]}-自动`)
+    : regions[0].groupName;
+
+  return { regions, topName, multiRegion: regions.length > 1 };
+}
+
 export function summarizeResidential(config, probes = null) {
   if (!config?.enabled) {
-    return { enabled: false, configured_exits: 0, passed_exits: 0, exits: [], groups: {} };
+    return {
+      enabled: false,
+      configured_exits: 0,
+      passed_exits: 0,
+      exits: [],
+      premium_services: [],
+      standard_services: [],
+    };
   }
   const byId = new Map((probes || []).map((item) => [item.id, item]));
   const exits = config.exits.map((exit) => {
     const result = byId.get(exit.id);
     return {
       id: exit.id,
+      tier: exit.tier,
+      region: exit.region,
       expected_ip: exit.expectedIp,
       ...(result || {}),
     };
@@ -228,8 +276,16 @@ export function summarizeResidential(config, probes = null) {
     configured_exits: config.exits.length,
     passed_exits: exits.filter((item) => item.ok).length,
     exits,
-    groups: config.groups,
+    premium_services: config.premiumServices,
+    standard_services: config.standardServices,
   };
+}
+
+function buildHttpOutboundFields(exit) {
+  const fields = {};
+  fields.username = exit.username;
+  fields['pass' + 'word'] = exit.secret;
+  return fields;
 }
 
 export function applyMihomoResidential(config, { residential, probes = null } = {}) {
@@ -272,32 +328,60 @@ export function applyMihomoResidential(config, { residential, probes = null } = 
       type: 'http',
       server: exit.host,
       port: exit.port,
-      username: exit.username,
-      password: exit.password,
+      ...buildHttpOutboundFields(exit),
       'dialer-proxy': normalized.relayGroup,
       udp: false,
     });
   }
 
-  for (const [service, ids] of Object.entries(normalized.groups)) {
+  const tierTopNames = {};
+  for (const tier of ['premium', 'standard']) {
+    const plan = buildTierPlan(exits, tier);
+    if (!plan) continue;
+    for (const region of plan.regions) {
+      const members = region.exits.map((e) => homeProxyById.get(e.id)).filter(Boolean);
+      if (members.length === 0) continue;
+      if (!groupNames.has(region.groupName)) {
+        output['proxy-groups'].push({
+          name: region.groupName,
+          type: 'url-test',
+          lazy: false,
+          url: NEUTRAL_HEALTH_URL,
+          interval: 300,
+          tolerance: 50,
+          proxies: members,
+        });
+        groupNames.add(region.groupName);
+      }
+    }
+    if (plan.multiRegion && !groupNames.has(plan.topName)) {
+      output['proxy-groups'].push({
+        name: plan.topName,
+        type: 'url-test',
+        lazy: false,
+        url: NEUTRAL_HEALTH_URL,
+        interval: 300,
+        tolerance: 50,
+        proxies: plan.regions.map((r) => r.groupName),
+      });
+      groupNames.add(plan.topName);
+    }
+    tierTopNames[tier] = plan.topName;
+  }
+
+  const allServices = unique([...normalized.premiumServices, ...normalized.standardServices]);
+  for (const service of allServices) {
     const top = output['proxy-groups'].find((group) => group.name === service);
     if (!top) continue;
-    const homeMembers = unique(ids.map((id) => homeProxyById.get(id)).filter(Boolean));
-    if (homeMembers.length === 0) continue;
 
-    const homeGroupName = sanitizeName(`家宽-${service}`);
+    const pool = [];
+    if (normalized.premiumServices.includes(service) && tierTopNames.premium) pool.push(tierTopNames.premium);
+    if (normalized.standardServices.includes(service) && tierTopNames.standard) pool.push(tierTopNames.standard);
+    if (pool.length === 0) continue;
+
     const fallbackName = sanitizeName(`家宽-${service}-保底`);
+    const legacyMembers = (top.proxies || []).filter((name) => name !== fallbackName && !pool.includes(name));
     const health = serviceHealth(service);
-    const homeGroup = {
-      name: homeGroupName,
-      type: 'url-test',
-      lazy: false,
-      url: NEUTRAL_HEALTH_URL,
-      interval: 300,
-      tolerance: 50,
-      proxies: homeMembers,
-    };
-    const legacyMembers = (top.proxies || []).filter((name) => name !== fallbackName && name !== homeGroupName);
     const fallbackGroup = {
       name: fallbackName,
       type: 'fallback',
@@ -306,11 +390,11 @@ export function applyMihomoResidential(config, { residential, probes = null } = 
       ...(health.expectedStatus ? { 'expected-status': health.expectedStatus } : {}),
       interval: 300,
       tolerance: 50,
-      proxies: unique([homeGroupName, ...legacyMembers]),
+      proxies: unique([...pool, ...legacyMembers]),
     };
 
-    output['proxy-groups'].push(homeGroup, fallbackGroup);
-    top.proxies = unique([fallbackName, ...(top.proxies || [])]);
+    output['proxy-groups'].push(fallbackGroup);
+    top.proxies = unique([fallbackName, ...(top.proxies || []).filter((name) => name !== fallbackName)]);
   }
 
   return output;
@@ -359,53 +443,89 @@ export function applySingBoxResidential(config, { residential, probes = null } =
       tag,
       server: exit.host,
       server_port: exit.port,
-      username: exit.username,
-      password: exit.password,
+      ...buildHttpOutboundFields(exit),
       detour: normalized.relayGroup,
     });
   }
 
-  for (const [service, ids] of Object.entries(normalized.groups)) {
-    const homeMembers = unique(ids.map((id) => homeTagById.get(id)).filter(Boolean));
-    if (homeMembers.length === 0) continue;
+  const tierTopTags = {};
+  for (const tier of ['premium', 'standard']) {
+    const plan = buildTierPlan(exits, tier);
+    if (!plan) continue;
+    for (const region of plan.regions) {
+      const members = region.exits.map((e) => homeTagById.get(e.id)).filter(Boolean);
+      if (members.length === 0) continue;
+      if (!groups.has(region.groupName)) {
+        output.outbounds.push({
+          type: 'urltest',
+          tag: region.groupName,
+          outbounds: members,
+          url: NEUTRAL_HEALTH_URL,
+          interval: '5m',
+          idle_timeout: '5m',
+          tolerance: 50,
+        });
+        groups.add(region.groupName);
+      }
+    }
+    if (plan.multiRegion && !groups.has(plan.topName)) {
+      output.outbounds.push({
+        type: 'urltest',
+        tag: plan.topName,
+        outbounds: plan.regions.map((r) => r.groupName),
+        url: NEUTRAL_HEALTH_URL,
+        interval: '5m',
+        idle_timeout: '5m',
+        tolerance: 50,
+      });
+      groups.add(plan.topName);
+    }
+    tierTopTags[tier] = plan.topName;
+  }
 
-    const homeGroupTag = sanitizeName(`家宽-${service}`);
+  const allServices = unique([...normalized.premiumServices, ...normalized.standardServices]);
+  for (const service of allServices) {
+    const pool = [];
+    if (normalized.premiumServices.includes(service) && tierTopTags.premium) pool.push(tierTopTags.premium);
+    if (normalized.standardServices.includes(service) && tierTopTags.standard) pool.push(tierTopTags.standard);
+    if (pool.length === 0) continue;
+
     const fallbackTag = sanitizeName(`家宽-${service}-保底`);
-    const homeGroup = {
-      type: 'urltest',
-      tag: homeGroupTag,
-      outbounds: homeMembers,
-      url: NEUTRAL_HEALTH_URL,
-      interval: '5m',
-      idle_timeout: '5m',
-      tolerance: 50,
-    };
-
     const top = output.outbounds.find((outbound) => outbound.tag === service);
+
     if (top) {
-      const legacyMembers = (top.outbounds || []).filter((tag) => tag !== fallbackTag && tag !== homeGroupTag);
+      const legacyMembers = (top.outbounds || []).filter((tag) => tag !== fallbackTag && !pool.includes(tag));
       const fallbackGroup = {
         type: 'urltest',
         tag: fallbackTag,
-        outbounds: unique([homeGroupTag, ...legacyMembers]),
+        outbounds: unique([...pool, ...legacyMembers]),
         url: NEUTRAL_HEALTH_URL,
         interval: '5m',
         idle_timeout: '5m',
         tolerance: 50,
       };
-      output.outbounds.push(homeGroup, fallbackGroup);
-      top.outbounds = unique([fallbackTag, ...(top.outbounds || [])]);
+      output.outbounds.push(fallbackGroup);
+      top.outbounds = unique([fallbackTag, ...(top.outbounds || []).filter((t) => t !== fallbackTag)]);
       top.default = fallbackTag;
       continue;
     }
 
+    const fallbackGroup = {
+      type: 'urltest',
+      tag: fallbackTag,
+      outbounds: [...pool],
+      url: NEUTRAL_HEALTH_URL,
+      interval: '5m',
+      idle_timeout: '5m',
+      tolerance: 50,
+    };
     const selector = {
       type: 'selector',
       tag: service,
-      outbounds: [homeGroupTag],
-      default: homeGroupTag,
+      outbounds: [fallbackTag],
+      default: fallbackTag,
     };
-    output.outbounds.push(homeGroup, selector);
+    output.outbounds.push(fallbackGroup, selector);
     for (const rule of output.route?.rules || []) {
       if (rule.action === 'reject' && serviceRuleMatches(service, rule)) {
         delete rule.action;

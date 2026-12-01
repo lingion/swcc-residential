@@ -67,4 +67,6 @@ node --test
 
 生成订阅时，`MIHOMO_BIN` 和 `SINGBOX_BIN` 指向可执行文件即可同时校验 Mihomo YAML 与 sing-box JSON。
 
-当前目录是独立家宽版本，没有配置新的 Cloudflare Worker 和发布入口，也没有推送或部署。接入新仓库前应使用单独的 Worker、路由和 Secret，避免覆盖线上 SWCC 节点选择器。
+当前仓库对应私有 GitHub 仓库 `lingion/swcc-residential`，Cloudflare Worker 名称是 `gns-residential`，独立路由是 `gns-residential.qdp.qzz.io/*`。GitHub Actions 每 30 分钟生成并部署一次，不会覆盖原来的 `gns-edge`。
+
+订阅令牌、Cloudflare 凭据和家宽代理凭据只保存在 GitHub Actions Secrets 与本机的 `~/.config/gns/residential.env` 中，不进入仓库。

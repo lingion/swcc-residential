@@ -331,6 +331,11 @@ export class GroupBuilder {
         proxies: ['节点选择', '自动选择', ...allProxyNames],
       },
       {
+        name: 'Meta',
+        type: 'select',
+        proxies: ['节点选择', '自动选择', ...allProxyNames],
+      },
+      {
         name: 'Linux.do',
         type: 'select',
         proxies: ['节点选择', '自动选择', ...allProxyNames],
@@ -498,6 +503,16 @@ export class GroupBuilder {
       'DOMAIN-SUFFIX,itunes.apple.com,Apple',
       'DOMAIN-SUFFIX,apps.apple.com,Apple',
       'DOMAIN-SUFFIX,apple-mapkit.com,Apple',
+
+      // Meta family: Facebook / Instagram / Threads. Routed before broad
+      // Google so these strict-IP services never land in a generic group.
+      'GEOSITE,facebook,Meta',
+      'DOMAIN-SUFFIX,facebook.com,Meta',
+      'DOMAIN-SUFFIX,fbcdn.net,Meta',
+      'DOMAIN-SUFFIX,instagram.com,Meta',
+      'DOMAIN-SUFFIX,cdninstagram.com,Meta',
+      'DOMAIN-SUFFIX,threads.net,Meta',
+      'DOMAIN-KEYWORD,threads,Meta',
 
       // FCM must precede broad Google rules. The official FCM host family is
       // kept in its own group so it can be tested independently.

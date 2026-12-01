@@ -6,8 +6,8 @@
 
 | 等级 | 用途 | 当前出口 |
 | --- | --- | --- |
-| 高级 `premium` | 对节点纯净度要求高的业务：AntiGravity、Gemini、Claude、GPT、Linux.do | 6 个美国 evomi 出口（无限额） |
-| 标准 `standard` | 其余所有不严格分组：Google、AI-Other、微软、Apple、YouTube、Telegram、GitHub、漏网之鱼 | 暂无（后续按地区追加） |
+| 高级 `premium` | 对节点纯净度要求高的业务：AntiGravity、Gemini、Claude、GPT、Linux.do、Meta | 6 个美国 evomi 出口（无限额） |
+| 标准 `standard` | 其余所有不严格分组：Google、AI-Other、微软、Apple、YouTube、Telegram、GitHub、漏网之鱼 | 按地区追加，每次只保留纯净度前 5 |
 
 每个等级内部再按 `region` 分组。**单地区**时该地区组直接充当该等级的顶层，不多套一层；**多地区**时额外生成一个顶层 `url-test`，成员是各地区组，跨地区再选最快。
 
@@ -53,6 +53,14 @@
 
 Linux.do 对数据中心 IP 检测严格，单独成组并走高级家宽池。规则 `DOMAIN-SUFFIX,linux.do` 放在 YouTube/Google 宽泛规则**之前**，避免被先匹配。它同时存在于 Mihomo 和 sing-box 两套配置里。
 
+## Meta
+
+Facebook、Instagram、Threads 对数据中心 IP 同样严格，新增独立 `Meta` 业务组并走高级家宽池。规则包括 `GEOSITE,facebook`、`facebook.com`、`fbcdn.net`、`instagram.com`、`cdninstagram.com`、`threads.net` 和关键字 `threads`，放在宽泛 Google 规则之前。Mihomo 与 sing-box 均有对应规则。
+
+## 高级中转测速
+
+高级家宽出口不再复用全部节点的 `中转-测速`，而是通过独立的 `中转-测速-高级` 中转组。该组只从 `premium_relay_groups` 列出的严格业务组取节点（例如 `Gemini-严选自动`、`AntiGravity-严选自动`），因此高级家宽的测速结果更贴近真实链路，不会让普通机场节点污染高级链路的健康判断。
+
 ## 配置字段
 
 `server/config/residential.json` 是本地私密配置，已经被 `.gitignore` 排除。部署时通过 `GNS_RESIDENTIAL_JSON` Secret 注入。
@@ -60,6 +68,9 @@ Linux.do 对数据中心 IP 检测严格，单独成组并走高级家宽池。�
 | 字段 | 说明 |
 | --- | --- |
 | `relay_group` | 中转测速分组名称，默认 `中转-测速` |
+| `premium_relay_group` | 高级家宽专用中转测速分组名称，默认 `中转-测速-高级` |
+| `premium_relay_groups` | 高级中转组只取这些业务组里的节点，例如 `["Gemini-严选自动"]` |
+| `standard_max_exits` | 普通池每次刷新保留的出口数，默认 5，按纯净度优先再延迟 |
 | `probe_url` | 云端检查家宽出口的地址 |
 | `probe_timeout_ms` | 单个家宽代理的检查超时 |
 | `exits` | HTTP 家宽代理列表，每项包含 `id`、`host`、`port`、`username`、`password`、`expected_ip`、`tier`、`region` |
@@ -94,6 +105,22 @@ evomi 这类**固定 IP** 家宽应该设。ur.io 这类**动态出口**代理�
 生成配置前会逐个检查家宽代理。只有成功返回出口 IP，并且与 `expected_ip` 一致的代理才会进入生成结果。没有通过检查的出口不会进入客户端配置。
 
 客户端加载配置后，`家宽-<地区><等级>-自动` 分组继续对完整链路做 URL 测速。这样中转节点故障、家宽代理故障和线路变慢都会由客户端健康检查处理。
+
+### 纯净度检测与免费额度
+
+普通池在每次刷新时对全部通过出口做**一次**批量纯净度查询，使用 `ip-api.com/batch` 免费接口。它按请求限速（45 请求/分钟）而不是按 IP 限速，一次 POST 最多查 100 个 IP，所以 50 个普通出口每半小时只消耗 1 个请求，约 48 请求/天，**没有月配额上限**。
+
+评分公式从 100 分起扣：
+
+| 扣分项 | 分值 |
+| --- | --- |
+| `hosting=true` | -50 |
+| `proxy=true` | -30 |
+| `mobile=true` | -10 |
+| ASN 命中云厂商 | -40 |
+| PTR 含 `compute`/`vps`/`server`/`hosting`/`datacenter`/`.static.` | -40 |
+
+云厂商标记刻意排除 HiNet、Chunghwa、KDDI、NTT、SoftBank、Singtel、PCCW 等真实家宽运营商，避免误杀。普通池按纯净度降序、同分按延迟升序、同出口 IP 去重，只保留 `standard_max_exits` 条。高级池是固定家庭 IP，不做纯净度裁剪。纯净度接口失败时普通池仍可用，只是排到末尾。
 
 ## 本地验证
 

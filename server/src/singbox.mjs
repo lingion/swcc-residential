@@ -493,6 +493,12 @@ export class SingBoxBuilder {
       },
       {
         type: 'selector',
+        tag: 'Meta',
+        outbounds: ['节点选择', '自动选择', ...allProxyTags],
+        default: '节点选择',
+      },
+      {
+        type: 'selector',
         tag: 'Linux.do',
         outbounds: ['节点选择', '自动选择', ...allProxyTags],
         default: '节点选择',
@@ -730,6 +736,20 @@ export class SingBoxBuilder {
       // Google rules so it reaches its dedicated residential-backed group.
       { domain_suffix: ['linux.do'], outbound: 'Linux.do' },
 
+      // Meta family: Facebook / Instagram / Threads.
+      { rule_set: ['geosite-facebook'], outbound: 'Meta' },
+      {
+        domain_suffix: [
+          'facebook.com',
+          'fbcdn.net',
+          'instagram.com',
+          'cdninstagram.com',
+          'threads.net',
+        ],
+        outbound: 'Meta',
+      },
+      { domain_keyword: ['threads'], outbound: 'Meta' },
+
       // 8. YouTube / Google / Telegram / GitHub
       { rule_set: ['geosite-youtube'], outbound: 'YouTube' },
       { rule_set: ['geosite-google'], ...targetAction(googleBuilt.hasPool, 'Google') },
@@ -758,6 +778,7 @@ export class SingBoxBuilder {
       makeRuleSet('geosite-telegram', 'geosite', 'telegram'),
       makeRuleSet('geoip-telegram', 'geoip', 'telegram'),
       makeRuleSet('geosite-github', 'geosite', 'github'),
+      makeRuleSet('geosite-facebook', 'geosite', 'facebook'),
       makeRuleSet('geoip-cn', 'geoip', 'cn'),
     ];
 

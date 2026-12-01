@@ -1,6 +1,12 @@
 {
   "enabled": true,
   "relay_group": "中转-测速",
+  "premium_relay_group": "中转-测速-高级",
+  "premium_relay_groups": [
+    "Gemini-严选自动",
+    "AntiGravity-严选自动"
+  ],
+  "standard_max_exits": 5,
   "probe_url": "https://api.ipify.org?format=json",
   "probe_timeout_ms": 15000,
   "exits": [
@@ -38,7 +44,8 @@
     "Gemini",
     "Claude",
     "GPT",
-    "Linux.do"
+    "Linux.do",
+    "Meta"
   ],
   "standard_services": [
     "Google",

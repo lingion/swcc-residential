@@ -4,10 +4,63 @@ import { ProxyAgent, fetch } from 'undici';
 
 const NEUTRAL_HEALTH_URL = 'https://www.gstatic.com/generate_204';
 const DEFAULT_RELAY_GROUP = '中转-测速';
+const DEFAULT_PREMIUM_RELAY_GROUP = '中转-测速-高级';
 const DEFAULT_PROBE_URL = 'https://api.ipify.org?format=json';
 const DEFAULT_PROBE_TIMEOUT_MS = 15000;
 const VALID_TIERS = new Set(['premium', 'standard']);
 const VALID_SCHEMES = new Set(['http', 'https']);
+const DEFAULT_STANDARD_MAX_EXITS = 5;
+const IPAPI_BATCH_URL = 'http://ip-api.com/batch';
+const IPAPI_FIELDS = 'status,query,isp,org,as,hosting,proxy,mobile,reverse';
+
+// Cloud/datacenter ASN markers. Deliberately excludes residential carriers
+// that also appear in FACILITY_PATTERNS (HiNet, Chunghwa, KDDI, NTT, SoftBank,
+// Singtel, PCCW) so a real home broadband line is never penalised.
+const DATACENTER_ASN_MARKERS = [
+  'amazon', 'aws', 'ec2', 'google', 'digitalocean', 'cloudflare', 'linode',
+  'akamai', 'equinix', 'netcup', 'hetzner', 'vultr', 'choopa', 'constant company',
+  'zenlayer', 'leaseweb', 'oracle', 'ovh', 'xtom', 'microsoft', 'azure',
+  'alibaba', 'tencent', 'huawei', 'ibm', 'ovhcloud', 'gcore', 'hostinger',
+  'ionos', 'contabo', 'm247', 'datacamp', 'ipxo', 'packet',
+];
+const DATACENTER_PTR_MARKERS = ['compute', 'vps', 'server', 'hosting', 'datacenter', '.static.'];
+
+export function scorePurity(row) {
+  let score = 100;
+  const reasons = [];
+  if (row?.hosting) { score -= 50; reasons.push('hosting'); }
+  if (row?.proxy) { score -= 30; reasons.push('proxy'); }
+  if (row?.mobile) { score -= 10; reasons.push('mobile'); }
+  const haystack = `${row?.isp || ''} ${row?.org || ''} ${row?.as || ''}`.toLowerCase();
+  const asnHit = DATACENTER_ASN_MARKERS.find((marker) => haystack.includes(marker));
+  if (asnHit) { score -= 40; reasons.push(`asn:${asnHit}`); }
+  const ptr = String(row?.reverse || '').toLowerCase();
+  const ptrHit = DATACENTER_PTR_MARKERS.find((marker) => ptr.includes(marker));
+  if (ptrHit) { score -= 40; reasons.push(`ptr:${ptrHit}`); }
+  return { score: Math.max(0, score), reasons };
+}
+
+// ip-api.com free tier is rate-limited per REQUEST (45/min), not per IP, and
+// has no monthly cap. One POST covers up to 100 IPs, so a full residential
+// pool costs a single request per refresh cycle.
+async function lookupPurityBatch(egressIps, { fetchImpl = fetch } = {}) {
+  const uniqueIps = [...new Set(egressIps.filter((ip) => net.isIP(ip)))];
+  if (uniqueIps.length === 0) return new Map();
+  try {
+    const response = await fetchImpl(`${IPAPI_BATCH_URL}?fields=${IPAPI_FIELDS}`, {
+      method: 'POST',
+      body: JSON.stringify(uniqueIps.map((ip) => ({ query: ip, fields: IPAPI_FIELDS }))),
+      headers: { 'User-Agent': 'curl/8.7.1', 'content-type': 'application/json' },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!response.ok) return new Map();
+    const rows = await response.json();
+    if (!Array.isArray(rows)) return new Map();
+    return new Map(rows.filter((row) => row?.status === 'success').map((row) => [row.query, row]));
+  } catch {
+    return new Map();
+  }
+}
 
 const SERVICE_HEALTH = {
   Claude: {
@@ -193,6 +246,8 @@ export function normalizeResidentialConfig(raw) {
 
   const premiumServices = unique((raw.premium_services || []).map((s) => String(s).trim()).filter(Boolean));
   const standardServices = unique((raw.standard_services || []).map((s) => String(s).trim()).filter(Boolean));
+  const standardMaxExits = Math.max(1, Math.floor(Number(raw.standard_max_exits) || DEFAULT_STANDARD_MAX_EXITS));
+  const premiumRelayGroups = unique((raw.premium_relay_groups || []).map((s) => String(s).trim()).filter(Boolean));
 
   const probeUrl = String(raw.probe_url || DEFAULT_PROBE_URL);
   try {
@@ -204,11 +259,14 @@ export function normalizeResidentialConfig(raw) {
   return {
     enabled: true,
     relayGroup: sanitizeName(raw.relay_group || DEFAULT_RELAY_GROUP) || DEFAULT_RELAY_GROUP,
+    premiumRelayGroup: sanitizeName(raw.premium_relay_group || DEFAULT_PREMIUM_RELAY_GROUP) || DEFAULT_PREMIUM_RELAY_GROUP,
+    premiumRelayGroups,
     probeUrl,
     probeTimeoutMs: Math.max(1000, Number(raw.probe_timeout_ms) || DEFAULT_PROBE_TIMEOUT_MS),
     exits,
     premiumServices,
     standardServices,
+    standardMaxExits,
   };
 }
 
@@ -231,7 +289,7 @@ export function loadResidentialConfig(configPath, rawJson = '') {
 export async function probeResidentialExits(config, { fetchImpl = fetch } = {}) {
   if (!config?.enabled) return [];
 
-  return await Promise.all(config.exits.map(async (exit) => {
+  const results = await Promise.all(config.exits.map(async (exit) => {
     const startedAt = Date.now();
     let agent = null;
     try {
@@ -269,12 +327,55 @@ export async function probeResidentialExits(config, { fetchImpl = fetch } = {}) 
       if (agent) await agent.close().catch(() => {});
     }
   }));
+
+  // Attach purity in one batch request. A lookup failure degrades to
+  // score=null and only affects standard-tier ranking, never availability.
+  const passed = results.filter((item) => item.ok && item.egress_ip);
+  const purityRows = await lookupPurityBatch(passed.map((item) => item.egress_ip), { fetchImpl });
+  return results.map((item) => {
+    if (!item.ok) return item;
+    const row = purityRows.get(item.egress_ip);
+    if (!row) return { ...item, purity: null };
+    const { score, reasons } = scorePurity(row);
+    return {
+      ...item,
+      purity: {
+        score,
+        reasons,
+        isp: row.isp || row.org || null,
+        hosting: Boolean(row.hosting),
+        proxy: Boolean(row.proxy),
+        mobile: Boolean(row.mobile),
+      },
+    };
+  });
 }
 
 function eligibleExits(config, probes) {
   if (!Array.isArray(probes)) return config.exits;
-  const passed = new Set(probes.filter((item) => item?.ok).map((item) => item.id));
-  return config.exits.filter((exit) => passed.has(exit.id));
+  const byId = new Map(probes.filter((item) => item?.ok).map((item) => [item.id, item]));
+  const passed = config.exits.filter((exit) => byId.has(exit.id));
+
+  // Premium exits are hand-picked fixed residential IPs: keep every one that
+  // passed the egress check. Standard exits are a large dynamic pool, so rank
+  // by purity (non-datacenter, non-proxy) then latency and keep only the top N.
+  const premium = passed.filter((exit) => exit.tier === 'premium');
+  const standard = passed
+    .filter((exit) => exit.tier === 'standard')
+    .map((exit) => ({ exit, probe: byId.get(exit.id) }))
+    .sort((a, b) => {
+      // Purity score first (higher is cleaner, null ranks last), then latency.
+      const aScore = a.probe.purity?.score ?? -1;
+      const bScore = b.probe.purity?.score ?? -1;
+      if (aScore !== bScore) return bScore - aScore;
+      return (a.probe.latency_ms || 0) - (b.probe.latency_ms || 0);
+    })
+    // A dynamic pool can surface the same egress IP twice; keep only one.
+    .filter((item, index, all) => all.findIndex((other) => other.probe.egress_ip === item.probe.egress_ip) === index)
+    .slice(0, config.standardMaxExits)
+    .map((item) => item.exit);
+
+  return [...premium, ...standard];
 }
 
 function buildTierPlan(exits, tier) {
@@ -343,6 +444,38 @@ function buildHttpOutboundFields(exit) {
   return fields;
 }
 
+function relayMembers(config, normalized, premium) {
+  const proxyNames = new Set(config.proxies.map((proxy) => proxy.name));
+  if (premium && normalized.premiumRelayGroups.length > 0) {
+    const pool = new Set();
+    for (const groupName of normalized.premiumRelayGroups) {
+      const group = config['proxy-groups'].find((g) => g.name === groupName);
+      for (const member of group?.proxies || []) {
+        if (proxyNames.has(member)) pool.add(member);
+      }
+    }
+    if (pool.size > 0) return [...pool];
+  }
+  return [...proxyNames];
+}
+
+function relayOutbounds(config, normalized, premium) {
+  const tags = new Set(config.outbounds.map((outbound) => outbound.tag));
+  if (premium && normalized.premiumRelayGroups.length > 0) {
+    const pool = new Set();
+    for (const groupName of normalized.premiumRelayGroups) {
+      const group = config.outbounds.find((o) => o.tag === groupName);
+      for (const member of group?.outbounds || []) {
+        if (tags.has(member)) pool.add(member);
+      }
+    }
+    if (pool.size > 0) return [...pool];
+  }
+  return [...tags].filter((tag) => !['selector', 'urltest', 'direct', 'block', 'dns'].includes(
+    config.outbounds.find((o) => o.tag === tag)?.type || ''
+  ));
+}
+
 export function applyMihomoResidential(config, { residential, probes = null } = {}) {
   const normalized = residential?.enabled ? residential : normalizeResidentialConfig(residential);
   if (!normalized) return config;
@@ -370,6 +503,23 @@ export function applyMihomoResidential(config, { residential, probes = null } = 
     groupNames.add(relayGroup.name);
   }
 
+  const premiumMembers = normalized.premiumRelayGroups.length > 0 ? relayMembers(output, normalized, true) : [];
+  if (normalized.premiumRelayGroups.length > 0
+      && normalized.premiumRelayGroup !== normalized.relayGroup
+      && !groupNames.has(normalized.premiumRelayGroup)
+      && premiumMembers.length > 0) {
+    output['proxy-groups'].push({
+      name: normalized.premiumRelayGroup,
+      type: 'url-test',
+      lazy: false,
+      url: NEUTRAL_HEALTH_URL,
+      interval: 300,
+      tolerance: 50,
+      proxies: premiumMembers,
+    });
+    groupNames.add(normalized.premiumRelayGroup);
+  }
+
   const homeProxyById = new Map();
   for (const exit of exits) {
     const name = sanitizeName(`家宽-${exit.id}`);
@@ -385,7 +535,9 @@ export function applyMihomoResidential(config, { residential, probes = null } = 
       port: exit.port,
       ...buildHttpOutboundFields(exit),
       ...(exit.scheme === 'https' ? { tls: true, 'skip-cert-verify': true } : {}),
-      'dialer-proxy': normalized.relayGroup,
+      'dialer-proxy': exit.tier === 'premium' && groupNames.has(normalized.premiumRelayGroup)
+        ? normalized.premiumRelayGroup
+        : normalized.relayGroup,
       udp: false,
     });
   }
@@ -488,6 +640,23 @@ export function applySingBoxResidential(config, { residential, probes = null } =
     groups.add(relayGroup.tag);
   }
 
+  const premiumMembers = normalized.premiumRelayGroups.length > 0 ? relayOutbounds(output, normalized, true) : [];
+  if (normalized.premiumRelayGroups.length > 0
+      && normalized.premiumRelayGroup !== normalized.relayGroup
+      && !groups.has(normalized.premiumRelayGroup)
+      && premiumMembers.length > 0) {
+    output.outbounds.push({
+      type: 'urltest',
+      tag: normalized.premiumRelayGroup,
+      outbounds: premiumMembers,
+      url: NEUTRAL_HEALTH_URL,
+      interval: '5m',
+      idle_timeout: '5m',
+      tolerance: 50,
+    });
+    groups.add(normalized.premiumRelayGroup);
+  }
+
   const homeTagById = new Map();
   for (const exit of exits) {
     const tag = sanitizeName(`家宽-${exit.id}`);
@@ -501,7 +670,9 @@ export function applySingBoxResidential(config, { residential, probes = null } =
       server_port: exit.port,
       ...buildHttpOutboundFields(exit),
       ...(exit.scheme === 'https' ? { tls: { enabled: true, insecure: true } } : {}),
-      detour: normalized.relayGroup,
+      detour: exit.tier === 'premium' && groups.has(normalized.premiumRelayGroup)
+        ? normalized.premiumRelayGroup
+        : normalized.relayGroup,
     });
   }
 

@@ -2,6 +2,8 @@
 <p align="center"><strong>Socialism with Chinese Characteristics Node Selector · 中国特色社会主义节点选择器</strong></p>
 <p align="center">Cloud-probed dual-core (Mihomo &amp; sing-box 1.12+) network routing and edge node quality orchestration system tailored for the Mainland China network environment.</p>
 
+> This branch is the residential-egress edition. See [RESIDENTIAL.md](RESIDENTIAL.md) for the chain layout and private exit configuration.
+
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
 ## Overview

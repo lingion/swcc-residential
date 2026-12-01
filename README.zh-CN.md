@@ -2,6 +2,8 @@
 <p align="center"><strong>SWCC Node Selector (Socialism with Chinese Characteristics Node Selector)</strong></p>
 <p align="center">立足中国大陆实际网络环境，面向跨境学术科研、开发者国际协作与多云服务互联的云端节点质量观测与双内核（Mihomo / sing-box 1.12+）智能路由编排系统。</p>
 
+> 当前目录是家宽出口版本。链路顺序和私密出口配置见 [RESIDENTIAL.md](RESIDENTIAL.md)。
+
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
 ## 项目定位与背景

@@ -105,17 +105,17 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           GNS_TOKEN: ${{ secrets.GNS_TOKEN }}
           GNS_ADMIN_TOKEN: ${{ secrets.GNS_ADMIN_TOKEN }}
-          GNS_SOURCES_JSON: ${{ secrets.GNS_SOURCES_JSON }}
-          GNS_RESIDENTIAL_JSON: ${{ secrets.GNS_RESIDENTIAL_JSON }}
-          GNS_AI_STUDIO_API_KEY: ${{ secrets.GNS_AI_STUDIO_API_KEY }}
-          GNS_ANTIGRAVITY_TOKEN: ${{ secrets.GNS_ANTIGRAVITY_TOKEN }}
         run: |
           set -euo pipefail
           put_secret() {
             name="$1"
             value="$2"
             if [ -n "$value" ]; then
-              printf '%s' "$value" | npx --yes wrangler@latest secret put "$name" --config wrangler.private.json > /dev/null 2>&1 || {
+              # edge-worker/index.js only ever reads GNS_TOKEN and GNS_ADMIN_TOKEN
+              # at runtime. Sources, residential and AI credentials are baked into
+              # generated.mjs by the previous step and must NOT be pushed here:
+              # large JSON secrets make the Cloudflare API time out.
+              printf '%s' "$value" | npx --yes wrangler@latest secret put "$name" --config wrangler.private.json || {
                 echo "::error::Failed to configure Worker secret $name"
                 exit 1
               }
@@ -123,7 +123,3 @@ jobs:
           }
           put_secret GNS_TOKEN "$GNS_TOKEN"
           put_secret GNS_ADMIN_TOKEN "$GNS_ADMIN_TOKEN"
-          put_secret GNS_SOURCES_JSON "$GNS_SOURCES_JSON"
-          put_secret GNS_RESIDENTIAL_JSON "$GNS_RESIDENTIAL_JSON"
-          put_secret GNS_AI_STUDIO_API_KEY "$GNS_AI_STUDIO_API_KEY"
-          put_secret GNS_ANTIGRAVITY_TOKEN "$GNS_ANTIGRAVITY_TOKEN"

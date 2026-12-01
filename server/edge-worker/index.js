@@ -66,6 +66,7 @@ async function triggerGitHubWorkflow(env) {
       Authorization: `Bearer ${token}`,
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'gns-residential-worker/1.0',
       'content-type': 'application/json',
     },
     body: JSON.stringify({ ref: 'main' }),

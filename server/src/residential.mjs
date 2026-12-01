@@ -286,47 +286,80 @@ export function loadResidentialConfig(configPath, rawJson = '') {
   return normalizeResidentialConfig(raw);
 }
 
-export async function probeResidentialExits(config, { fetchImpl = fetch } = {}) {
-  if (!config?.enabled) return [];
+const DEFAULT_PROBE_CONCURRENCY = 8;
+const DEFAULT_PROBE_ATTEMPTS = 3;
 
-  const results = await Promise.all(config.exits.map(async (exit) => {
-    const startedAt = Date.now();
-    let agent = null;
-    try {
-      const auth = exit.username
-        ? `${encodeURIComponent(exit.username)}:${encodeURIComponent(exit.secret)}@`
-        : '';
-      agent = new ProxyAgent(`${exit.scheme}://${auth}${exit.host}:${exit.port}`);
-      const response = await fetchImpl(config.probeUrl, {
-        dispatcher: agent,
-        headers: {
-          accept: 'application/json,text/plain',
-          'user-agent': 'curl/8.7.1',
-        },
-        redirect: 'follow',
-        signal: AbortSignal.timeout(config.probeTimeoutMs),
-      });
-      const body = await response.text();
-      const latencyMs = Date.now() - startedAt;
-      if (!response.ok) {
-        return { id: exit.id, ok: false, latency_ms: latencyMs, error: `HTTP ${response.status}` };
-      }
-      const egressIp = extractEgressIp(body);
-      if (!egressIp) {
-        return { id: exit.id, ok: false, latency_ms: latencyMs, error: 'egress_ip_unavailable' };
-      }
-      if (exit.expectedIp && egressIp !== exit.expectedIp) {
-        return { id: exit.id, ok: false, egress_ip: egressIp, latency_ms: latencyMs, error: 'egress_ip_mismatch' };
-      }
-      return { id: exit.id, ok: true, egress_ip: egressIp, latency_ms: latencyMs };
-    } catch (err) {
-      const latencyMs = Date.now() - startedAt;
-      const error = err?.name === 'TimeoutError' ? 'timeout' : 'connection_failed';
-      return { id: exit.id, ok: false, latency_ms: latencyMs, error };
-    } finally {
-      if (agent) await agent.close().catch(() => {});
+async function probeOneExit(config, exit, fetchImpl) {
+  const startedAt = Date.now();
+  let agent = null;
+  try {
+    const auth = exit.username
+      ? `${encodeURIComponent(exit.username)}:${encodeURIComponent(exit.secret)}@`
+      : '';
+    agent = new ProxyAgent(`${exit.scheme}://${auth}${exit.host}:${exit.port}`);
+    const response = await fetchImpl(config.probeUrl, {
+      dispatcher: agent,
+      headers: {
+        accept: 'application/json,text/plain',
+        'user-agent': 'curl/8.7.1',
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(config.probeTimeoutMs),
+    });
+    const body = await response.text();
+    const latencyMs = Date.now() - startedAt;
+    if (!response.ok) {
+      return { id: exit.id, ok: false, latency_ms: latencyMs, error: `HTTP ${response.status}` };
     }
-  }));
+    const egressIp = extractEgressIp(body);
+    if (!egressIp) {
+      return { id: exit.id, ok: false, latency_ms: latencyMs, error: 'egress_ip_unavailable' };
+    }
+    if (exit.expectedIp && egressIp !== exit.expectedIp) {
+      return { id: exit.id, ok: false, egress_ip: egressIp, latency_ms: latencyMs, error: 'egress_ip_mismatch' };
+    }
+    return { id: exit.id, ok: true, egress_ip: egressIp, latency_ms: latencyMs };
+  } catch (err) {
+    const latencyMs = Date.now() - startedAt;
+    const error = err?.name === 'TimeoutError' ? 'timeout' : 'connection_failed';
+    return { id: exit.id, ok: false, latency_ms: latencyMs, error };
+  } finally {
+    if (agent) await agent.close().catch(() => {});
+  }
+}
+
+// Residential gateways usually run one HTTP CONNECT worker per exit, so
+// firing every exit at once makes the slow ones time out even though they
+// work individually. Bounded concurrency plus a couple of retries per exit
+// keeps a cold handshake from dropping a working exit.
+export async function probeResidentialExits(config, {
+  fetchImpl = fetch,
+  concurrency = DEFAULT_PROBE_CONCURRENCY,
+  attempts = DEFAULT_PROBE_ATTEMPTS,
+} = {}) {
+  if (!config?.enabled) return [];
+  const queue = config.exits.map((exit, index) => ({ exit, index }));
+  const results = new Array(queue.length);
+  let cursor = 0;
+
+  async function worker() {
+    while (cursor < queue.length) {
+      const { exit, index } = queue[cursor];
+      cursor += 1;
+      let probe = null;
+      for (let attempt = 1; attempt <= attempts; attempt += 1) {
+        probe = await probeOneExit(config, exit, fetchImpl);
+        if (probe.ok) break;
+        if (attempt < attempts) {
+          await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+        }
+      }
+      results[index] = probe;
+    }
+  }
+
+  const workers = Math.max(1, Math.min(concurrency, queue.length));
+  await Promise.all(Array.from({ length: workers }, () => worker()));
 
   // Attach purity in one batch request. A lookup failure degrades to
   // score=null and only affects standard-tier ranking, never availability.

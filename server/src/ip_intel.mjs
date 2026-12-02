@@ -440,5 +440,8 @@ export async function openOfflineIpIntel({ openAsnPath = '', anonymousPath = '',
         },
       };
     },
+    close() {
+      for (const reader of [openAsn, anonymous, merged]) reader?.close?.();
+    },
   };
 }

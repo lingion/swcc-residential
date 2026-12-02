@@ -13,6 +13,7 @@ import {
   applyMihomoResidential,
   applySingBoxResidential,
   normalizeResidentialConfig,
+  probeResidentialExits,
   scorePurity,
   summarizeResidential,
 } from '../src/residential.mjs';
@@ -101,6 +102,22 @@ test('Residential config validates tiers, keeps credentials out of status, rejec
   assert.throws(() => normalizeResidentialConfig({
     exits: [{ ...exit('01', '1.2.3.4', 'ultra', 'US') }],
   }), /invalid tier/);
+});
+
+test('Residential probe requires body and status evidence across direct targets', async () => {
+  const config = normalizeResidentialConfig({
+    exits: [exit('probe-1', '198.51.100.20', 'standard', 'US')],
+    connectivity_min_targets: 3,
+  });
+  const fetchImpl = async (url) => {
+    if (url.includes('api.ipify.org')) return { ok: true, status: 200, text: async () => '{"ip":"198.51.100.20"}' };
+    if (url.includes('generate_204')) return { ok: true, status: 204, text: async () => '' };
+    return { ok: true, status: 200, text: async () => 'not the GitHub metadata body' };
+  };
+  const [result] = await probeResidentialExits(config, { fetchImpl, attempts: 1 });
+  assert.equal(result.ok, false);
+  assert.equal(result.error, 'connectivity_below_threshold');
+  assert.equal(result.target_checks.filter((target) => target.ok).length, 2);
 });
 
 test('Mihomo builds premium/standard tier groups, nested region auto-selection, and per-service fallback', () => {
@@ -347,6 +364,18 @@ test('Purity scoring penalises datacenter/proxy/mobile while sparing residential
 
   // PTR markers for a cloud hostname also penalise.
   assert.ok(scorePurity({ reverse: 'server-01.compute.amazonaws.com' }).score < 100);
+
+  const gocode = scorePurity({
+    isp: 'GoCodeIT Inc',
+    org: 'GoCodeIT Inc',
+    as: 'AS835 GoCodeIT Inc',
+    reverse: '23-246-184-30.ewr.static.as835.net',
+    hosting: false,
+    proxy: false,
+    mobile: false,
+  });
+  assert.equal(gocode.score, 0);
+  assert.ok(gocode.reasons.includes('asn:gocodeit'));
 });
 
 test('Standard pool keeps the top five by purity then latency and deduplicates egress IPs', () => {
@@ -398,6 +427,48 @@ test('Standard pool keeps the top five by purity then latency and deduplicates e
   });
   const fastHomeNames = fastOutput.proxies.filter((p) => p.name.startsWith('家宽-f-')).map((p) => p.name);
   assert.deepEqual(fastHomeNames, ['家宽-f-1'], 'faster same-score exit must win');
+});
+
+test('Standard pool excludes infrastructure evidence before taking the top five', () => {
+  const exits = Array.from({ length: 6 }, (_, i) => exit(`e-${i + 1}`, `198.51.100.${i + 1}`, 'standard', 'US'));
+  const probes = exits.map((e, i) => ({
+    id: e.id,
+    ok: true,
+    egress_ip: e.expected_ip,
+    latency_ms: 10 + i,
+    purity: i === 0
+      ? { score: 0, reasons: ['asn:gocodeit'], isp: 'GoCodeIT Inc', hosting: false, proxy: false }
+      : { score: 90 - i, reasons: [], isp: `ISP-${i}`, hosting: false, proxy: false },
+  }));
+  const config = normalizeResidentialConfig({ exits, standard_max_exits: 5 });
+  const output = applyMihomoResidential(GroupBuilder.buildFromProbedNodes([probedNode()]), {
+    residential: config,
+    probes,
+  });
+  const names = output.proxies.filter((p) => p.name.startsWith('家宽-')).map((p) => p.name);
+  assert.equal(names.length, 5);
+  assert.ok(!names.includes('家宽-e-1'));
+  assert.deepEqual(names, ['家宽-e-2', '家宽-e-3', '家宽-e-4', '家宽-e-5', '家宽-e-6']);
+});
+
+test('Standard pool penalises repeated egress IP evidence', () => {
+  const exits = Array.from({ length: 6 }, (_, i) => exit(`shared-${i + 1}`, `198.51.100.${i + 1}`, 'standard', 'US'));
+  const probes = exits.map((e, i) => ({
+    id: e.id,
+    ok: true,
+    egress_ip: i < 2 ? '203.0.113.9' : e.expected_ip,
+    latency_ms: 10 + i,
+    purity: { score: 100, reasons: [], isp: `ISP-${i}`, hosting: false, proxy: false },
+  }));
+  const config = normalizeResidentialConfig({ exits, standard_max_exits: 5 });
+  const output = applyMihomoResidential(GroupBuilder.buildFromProbedNodes([probedNode()]), {
+    residential: config,
+    probes,
+  });
+  const names = output.proxies.filter((p) => p.name.startsWith('家宽-')).map((p) => p.name);
+  assert.equal(names.length, 5);
+  assert.ok(names.includes('家宽-shared-1'));
+  assert.ok(!names.includes('家宽-shared-2'));
 });
 
 test('Premium exits bypass standard purity trimming entirely', () => {

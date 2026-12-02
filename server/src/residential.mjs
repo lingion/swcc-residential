@@ -7,11 +7,14 @@ const DEFAULT_RELAY_GROUP = '中转-测速';
 const DEFAULT_PREMIUM_RELAY_GROUP = '中转-测速-高级';
 const DEFAULT_PROBE_URL = 'https://api.ipify.org?format=json';
 const DEFAULT_PROBE_TIMEOUT_MS = 15000;
+const DEFAULT_CONNECTIVITY_TARGETS = [
+  { url: DEFAULT_PROBE_URL, kind: 'ip' },
+  { url: 'https://www.gstatic.com/generate_204', kind: 'status', expected_status: 204 },
+  { url: 'https://api.github.com/meta', kind: 'body', expected_text: 'verifiable_password_authentication' },
+];
 const VALID_TIERS = new Set(['premium', 'standard']);
 const VALID_SCHEMES = new Set(['http', 'https']);
 const DEFAULT_STANDARD_MAX_EXITS = 5;
-const IPAPI_BATCH_URL = 'http://ip-api.com/batch';
-const IPAPI_FIELDS = 'status,query,isp,org,as,hosting,proxy,mobile,reverse';
 
 // Cloud/datacenter ASN markers. Deliberately excludes residential carriers
 // that also appear in FACILITY_PATTERNS (HiNet, Chunghwa, KDDI, NTT, SoftBank,
@@ -21,45 +24,41 @@ const DATACENTER_ASN_MARKERS = [
   'akamai', 'equinix', 'netcup', 'hetzner', 'vultr', 'choopa', 'constant company',
   'zenlayer', 'leaseweb', 'oracle', 'ovh', 'xtom', 'microsoft', 'azure',
   'alibaba', 'tencent', 'huawei', 'ibm', 'ovhcloud', 'gcore', 'hostinger',
-  'ionos', 'contabo', 'm247', 'datacamp', 'ipxo', 'packet',
+  'ionos', 'contabo', 'm247', 'datacamp', 'ipxo', 'packet', 'gocodeit',
+  'xenyth', 'as835',
 ];
 const DATACENTER_PTR_MARKERS = ['compute', 'vps', 'server', 'hosting', 'datacenter', '.static.'];
 
 export function scorePurity(row) {
   let score = 100;
   const reasons = [];
+  if (row?.residentialProxy) { score = 0; reasons.push('residential_proxy'); }
+  if (row?.tor) { score = 0; reasons.push('tor'); }
+  if (row?.vpn) { score = 0; reasons.push('vpn'); }
+  if (row?.cdn) { score = 0; reasons.push('cdn_or_anycast'); }
   if (row?.hosting) { score -= 50; reasons.push('hosting'); }
   if (row?.proxy) { score -= 30; reasons.push('proxy'); }
   if (row?.mobile) { score -= 10; reasons.push('mobile'); }
   const haystack = `${row?.isp || ''} ${row?.org || ''} ${row?.as || ''}`.toLowerCase();
-  const asnHit = DATACENTER_ASN_MARKERS.find((marker) => haystack.includes(marker));
-  if (asnHit) { score -= 40; reasons.push(`asn:${asnHit}`); }
+  const asnHit = row?.datacenterMarker || DATACENTER_ASN_MARKERS.find((marker) => haystack.includes(marker));
+  if (asnHit) { score = 0; reasons.push(`asn:${asnHit}`); }
   const ptr = String(row?.reverse || '').toLowerCase();
   const ptrHit = DATACENTER_PTR_MARKERS.find((marker) => ptr.includes(marker));
-  if (ptrHit) { score -= 40; reasons.push(`ptr:${ptrHit}`); }
+  if (ptrHit && ptrHit !== '.static.') { score = 0; reasons.push(`ptr:${ptrHit}`); }
+  else if (ptrHit) { score = Math.min(score, 50); reasons.push(`ptr:${ptrHit}`); }
+  if (!haystack.trim() && !ptr.trim()) {
+    score -= 50;
+    reasons.push('provider_unknown');
+  }
   return { score: Math.max(0, score), reasons };
 }
 
-// ip-api.com free tier is rate-limited per REQUEST (45/min), not per IP, and
-// has no monthly cap. One POST covers up to 100 IPs, so a full residential
-// pool costs a single request per refresh cycle.
-async function lookupPurityBatch(egressIps, { fetchImpl = fetch } = {}) {
+async function lookupPurityBatch(egressIps, { intel = null } = {}) {
   const uniqueIps = [...new Set(egressIps.filter((ip) => net.isIP(ip)))];
   if (uniqueIps.length === 0) return new Map();
-  try {
-    const response = await fetchImpl(`${IPAPI_BATCH_URL}?fields=${IPAPI_FIELDS}`, {
-      method: 'POST',
-      body: JSON.stringify(uniqueIps.map((ip) => ({ query: ip, fields: IPAPI_FIELDS }))),
-      headers: { 'User-Agent': 'curl/8.7.1', 'content-type': 'application/json' },
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!response.ok) return new Map();
-    const rows = await response.json();
-    if (!Array.isArray(rows)) return new Map();
-    return new Map(rows.filter((row) => row?.status === 'success').map((row) => [row.query, row]));
-  } catch {
-    return new Map();
-  }
+  if (!intel) return new Map();
+  const rows = await Promise.all(uniqueIps.map((ip) => intel.lookup(ip).catch(() => null)));
+  return new Map(rows.filter(Boolean).map((row) => [row.ip, row]));
 }
 
 const SERVICE_HEALTH = {
@@ -262,6 +261,23 @@ export function normalizeResidentialConfig(raw) {
     premiumRelayGroup: sanitizeName(raw.premium_relay_group || DEFAULT_PREMIUM_RELAY_GROUP) || DEFAULT_PREMIUM_RELAY_GROUP,
     premiumRelayGroups,
     probeUrl,
+    probeTargets: Array.isArray(raw.probe_targets) && raw.probe_targets.length > 0
+      ? raw.probe_targets.map((target) => ({
+        url: String(target.url || '').trim(),
+        kind: String(target.kind || 'status').trim(),
+        expectedStatus: Number(target.expected_status || 200),
+        expectedText: target.expected_text ? String(target.expected_text) : '',
+      })).filter((target) => target.url)
+      : DEFAULT_CONNECTIVITY_TARGETS.map((target, index) => ({
+        url: index === 0 ? probeUrl : target.url,
+        kind: target.kind,
+        expectedStatus: target.expected_status || 200,
+        expectedText: target.expected_text || '',
+      })),
+    connectivityMinTargets: Math.max(1, Math.min(
+      Number(raw.connectivity_min_targets) || 2,
+      DEFAULT_CONNECTIVITY_TARGETS.length,
+    )),
     probeTimeoutMs: Math.max(1000, Number(raw.probe_timeout_ms) || DEFAULT_PROBE_TIMEOUT_MS),
     exits,
     premiumServices,
@@ -297,28 +313,49 @@ async function probeOneExit(config, exit, fetchImpl) {
       ? `${encodeURIComponent(exit.username)}:${encodeURIComponent(exit.secret)}@`
       : '';
     agent = new ProxyAgent(`${exit.scheme}://${auth}${exit.host}:${exit.port}`);
-    const response = await fetchImpl(config.probeUrl, {
-      dispatcher: agent,
-      headers: {
-        accept: 'application/json,text/plain',
-        'user-agent': 'curl/8.7.1',
-      },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(config.probeTimeoutMs),
-    });
-    const body = await response.text();
+    const targetChecks = [];
+    let egressIp = null;
+    for (const target of config.probeTargets) {
+      try {
+        const response = await fetchImpl(target.url, {
+          dispatcher: agent,
+          headers: {
+            accept: 'application/json,text/plain',
+            'user-agent': 'ur-residential-probe/1.0',
+          },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(config.probeTimeoutMs),
+        });
+        const body = await response.text();
+        const observedIp = target.kind === 'ip' ? extractEgressIp(body) : null;
+        if (observedIp && !egressIp) egressIp = observedIp;
+        const passed = response.ok && (
+          target.kind === 'ip' ? Boolean(observedIp) :
+            target.kind === 'body' ? body.includes(target.expectedText) :
+              response.status === target.expectedStatus
+        );
+        targetChecks.push({ url: target.url, kind: target.kind, ok: passed, status: response.status });
+      } catch (error) {
+        targetChecks.push({ url: target.url, kind: target.kind, ok: false, error: error?.name || 'error' });
+      }
+    }
+    const passedTargets = targetChecks.filter((target) => target.ok).length;
     const latencyMs = Date.now() - startedAt;
-    if (!response.ok) {
-      return { id: exit.id, ok: false, latency_ms: latencyMs, error: `HTTP ${response.status}` };
-    }
-    const egressIp = extractEgressIp(body);
-    if (!egressIp) {
-      return { id: exit.id, ok: false, latency_ms: latencyMs, error: 'egress_ip_unavailable' };
-    }
+    if (!egressIp) return { id: exit.id, ok: false, latency_ms: latencyMs, target_checks: targetChecks, error: 'egress_ip_unavailable' };
     if (exit.expectedIp && egressIp !== exit.expectedIp) {
-      return { id: exit.id, ok: false, egress_ip: egressIp, latency_ms: latencyMs, error: 'egress_ip_mismatch' };
+      return { id: exit.id, ok: false, egress_ip: egressIp, latency_ms: latencyMs, target_checks: targetChecks, error: 'egress_ip_mismatch' };
     }
-    return { id: exit.id, ok: true, egress_ip: egressIp, latency_ms: latencyMs };
+    if (passedTargets < config.connectivityMinTargets) {
+      return { id: exit.id, ok: false, egress_ip: egressIp, latency_ms: latencyMs, target_checks: targetChecks, error: 'connectivity_below_threshold' };
+    }
+    return {
+      id: exit.id,
+      ok: true,
+      egress_ip: egressIp,
+      latency_ms: latencyMs,
+      target_checks: targetChecks,
+      connectivity_score: Math.round((passedTargets / targetChecks.length) * 100),
+    };
   } catch (err) {
     const latencyMs = Date.now() - startedAt;
     const error = err?.name === 'TimeoutError' ? 'timeout' : 'connection_failed';
@@ -336,6 +373,7 @@ export async function probeResidentialExits(config, {
   fetchImpl = fetch,
   concurrency = DEFAULT_PROBE_CONCURRENCY,
   attempts = DEFAULT_PROBE_ATTEMPTS,
+  intel = null,
 } = {}) {
   if (!config?.enabled) return [];
   const queue = config.exits.map((exit, index) => ({ exit, index }));
@@ -361,15 +399,19 @@ export async function probeResidentialExits(config, {
   const workers = Math.max(1, Math.min(concurrency, queue.length));
   await Promise.all(Array.from({ length: workers }, () => worker()));
 
-  // Attach purity in one batch request. A lookup failure degrades to
-  // score=null and only affects standard-tier ranking, never availability.
   const passed = results.filter((item) => item.ok && item.egress_ip);
-  const purityRows = await lookupPurityBatch(passed.map((item) => item.egress_ip), { fetchImpl });
+  const egressCounts = new Map();
+  for (const item of passed) egressCounts.set(item.egress_ip, (egressCounts.get(item.egress_ip) || 0) + 1);
+  const purityRows = await lookupPurityBatch(passed.map((item) => item.egress_ip), { intel });
   return results.map((item) => {
     if (!item.ok) return item;
     const row = purityRows.get(item.egress_ip);
     if (!row) return { ...item, purity: null };
-    const { score, reasons } = scorePurity(row);
+    const sharedExitCount = egressCounts.get(item.egress_ip) || 1;
+    const { score: baseScore, reasons: baseReasons } = scorePurity(row);
+    const reasons = [...baseReasons];
+    const score = Math.max(0, baseScore - Math.min(40, (sharedExitCount - 1) * 20));
+    if (sharedExitCount > 1) reasons.push(`shared_egress:${sharedExitCount}`);
     return {
       ...item,
       purity: {
@@ -379,6 +421,17 @@ export async function probeResidentialExits(config, {
         hosting: Boolean(row.hosting),
         proxy: Boolean(row.proxy),
         mobile: Boolean(row.mobile),
+        residential_proxy: Boolean(row.residentialProxy),
+        vpn: Boolean(row.vpn),
+        tor: Boolean(row.tor),
+        cdn: Boolean(row.cdn),
+        reverse: row.reverse || '',
+        asn: row.asn || null,
+        sources: row.sources || {},
+        shared_egress_count: sharedExitCount,
+        open_verdict: row.openVerdict || '',
+        open_sources: row.openSources || [],
+        datacenter_marker: row.datacenterMarker || '',
       },
     };
   });
@@ -396,6 +449,10 @@ function eligibleExits(config, probes) {
   const standard = passed
     .filter((exit) => exit.tier === 'standard')
     .map((exit) => ({ exit, probe: byId.get(exit.id) }))
+    .filter(({ probe }) => !probe.purity?.reasons?.some((reason) =>
+      reason === 'hosting' || reason === 'proxy' || reason === 'mobile' ||
+      reason === 'residential_proxy' || reason === 'vpn' || reason === 'tor' ||
+      reason === 'cdn_or_anycast' || reason.startsWith('asn:') || reason.startsWith('ptr:')))
     .sort((a, b) => {
       // Purity score first (higher is cleaner, null ranks last), then latency.
       const aScore = a.probe.purity?.score ?? -1;

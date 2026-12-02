@@ -421,7 +421,10 @@ export async function openOfflineIpIntel({ openAsnPath = '', anonymousPath = '',
   return {
     async lookup(ip) {
       const [reverse, openAsnRecord, anonymousRecord, mergedRecord] = await Promise.all([
-        dnsPromises.reverse(ip).catch(() => []),
+        Promise.race([
+          dnsPromises.reverse(ip),
+          new Promise((resolve) => setTimeout(() => resolve([]), 2500)),
+        ]).catch(() => []),
         Promise.resolve(openAsn?.get(ip) || null),
         Promise.resolve(anonymous?.get(ip) || null),
         Promise.resolve(merged?.get(ip) || null),

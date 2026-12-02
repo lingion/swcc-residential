@@ -115,7 +115,7 @@ jobs:
           RESIDENTIAL_MERGED_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/Merged-IP.mmdb" \
           MIHOMO_BIN="$GITHUB_WORKSPACE/server/bin/mihomo" \
           SINGBOX_BIN="$GITHUB_WORKSPACE/server/bin/sing-box" \
-          node scripts/generate-once.mjs > /dev/null 2>&1 || { echo "::error::Subscription generation failed"; exit 1; }
+          node scripts/generate-once.mjs || { echo "::error::Subscription generation failed"; exit 1; }
 
       - name: Deploy edge Worker
         working-directory: server

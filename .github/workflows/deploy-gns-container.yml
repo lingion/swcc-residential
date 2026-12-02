@@ -53,6 +53,31 @@ jobs:
         working-directory: server
         run: npm ci
 
+      - name: Fetch offline residential IP intelligence
+        working-directory: server
+        run: |
+          set -euo pipefail
+          mkdir -p data/ip-intel
+          fetch_checked() {
+            url="$1"
+            output="$2"
+            sha256="$3"
+            curl -fL --connect-timeout 20 --max-time 180 -o "$output" "$url"
+            printf '%s  %s\n' "$sha256" "$output" | sha256sum -c -
+          }
+          fetch_checked \
+            'https://github.com/openasn/openasn/releases/download/v2026.10.18/openasn.mmdb' \
+            data/ip-intel/openasn.mmdb \
+            a815a171097dbd8053c2776a03bd6fafe9416426baf5c23d408ef099b63f1885
+          fetch_checked \
+            'https://github.com/davidscarth/open-anonymous-ip/releases/download/latest/open-anonymous-ip-plus.mmdb' \
+            data/ip-intel/open-anonymous-ip-plus.mmdb \
+            7bd66d1a8ae5e9e51a695738249ee321978d3cd45c4744cdf9ad09e37dbb3634
+          fetch_checked \
+            'https://github.com/NetworkCats/Merged-IP-Data/releases/download/2026.12.01/Merged-IP.mmdb' \
+            data/ip-intel/Merged-IP.mmdb \
+            b7b25ec519019179c2279003cf0625a1de1c41df158d58cf5fc76a0b01f45c7f
+
       - name: Run server tests
         working-directory: server
         run: node --test
@@ -85,7 +110,12 @@ jobs:
           echo '0c07340a01408d033dda4088ea2a4c1e4d82aeed7b2f84f7c046e93b6ff3290c  bin/mihomo-linux-amd64-v1-v1.19.34.gz' | sha256sum -c -
           gzip -dc bin/mihomo-linux-amd64-v1-v1.19.34.gz > bin/mihomo
           chmod +x bin/mihomo
-          MIHOMO_BIN="$GITHUB_WORKSPACE/server/bin/mihomo" SINGBOX_BIN="$GITHUB_WORKSPACE/server/bin/sing-box" node scripts/generate-once.mjs > /dev/null 2>&1 || { echo "::error::Subscription generation failed"; exit 1; }
+          RESIDENTIAL_OPENASN_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/openasn.mmdb" \
+          RESIDENTIAL_ANONYMOUS_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/open-anonymous-ip-plus.mmdb" \
+          RESIDENTIAL_MERGED_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/Merged-IP.mmdb" \
+          MIHOMO_BIN="$GITHUB_WORKSPACE/server/bin/mihomo" \
+          SINGBOX_BIN="$GITHUB_WORKSPACE/server/bin/sing-box" \
+          node scripts/generate-once.mjs > /dev/null 2>&1 || { echo "::error::Subscription generation failed"; exit 1; }
 
       - name: Deploy edge Worker
         working-directory: server

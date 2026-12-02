@@ -4,10 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { Storage } from '../src/storage.mjs';
 import { SourceFetcher } from '../src/sources.mjs';
 import { Normalizer } from '../src/normalizer.mjs';
-import { IpIntelligence } from '../src/ip_intel.mjs';
+import { IpIntelligence, openOfflineIpIntel } from '../src/ip_intel.mjs';
 import { ProbeRunner } from '../src/probe_runner.mjs';
 import { Orchestrator } from '../src/orchestrator.mjs';
-import { loadResidentialConfig } from '../src/residential.mjs';
+import { loadResidentialConfig, probeResidentialExits } from '../src/residential.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -54,6 +54,16 @@ const residential = loadResidentialConfig(
   path.join(root, 'config/residential.json'),
   process.env.GNS_RESIDENTIAL_JSON || ''
 );
+if (residential && (!process.env.RESIDENTIAL_OPENASN_MMDB
+  || !process.env.RESIDENTIAL_ANONYMOUS_MMDB
+  || !process.env.RESIDENTIAL_MERGED_MMDB)) {
+  throw new Error('Offline residential IP intelligence databases are required');
+}
+const intel = residential ? await openOfflineIpIntel({
+  openAsnPath: process.env.RESIDENTIAL_OPENASN_MMDB,
+  anonymousPath: process.env.RESIDENTIAL_ANONYMOUS_MMDB,
+  mergedPath: process.env.RESIDENTIAL_MERGED_MMDB,
+}) : null;
 const orchestrator = new Orchestrator({
   fetcher,
   probeRunner,
@@ -63,8 +73,10 @@ const orchestrator = new Orchestrator({
   geodataDir: path.join(dataDir, 'mihomo-geodata'),
   settings,
   residential,
+  residentialProber: residential ? (config) => probeResidentialExits(config, { intel }) : undefined,
 });
 const result = await orchestrator.generateSubscription({ forceRefresh: true, forceReprobe: true });
+await intel?.close();
 const nodes = storage.getAllNodes().map((node) => ({
   ...node,
   gemini_details: JSON.parse(node.gemini_details_json || '{}'),

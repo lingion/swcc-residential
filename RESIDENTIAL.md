@@ -1,130 +1,121 @@
-# 家宽出口版
+# 家宽出口接入
 
-这个分支保留 SWCC Node Selector 的原有节点分组与分流规则，把家宽出口按 **等级 × 地区** 两层组织。机场节点作为家宽链路的中转测速池；高级家宽只给严格依赖住宅 IP 的业务使用，普通家宽给其余业务使用。所有家宽链路都失效时，每个业务分组自动回到原来的节点策略，末端永远是存活的原生节点，不会出现无节点可用。
+家宽出口是 SWCC Node Selector 的可选输入。项目不提供代理账号、出口 IP、凭据或共享节点池。每位使用者都要给自己的部署配置可合法使用的出口。
 
-## 两级家宽池
+系统按 `tier`（等级）和 `region`（地区）组织出口：
 
-| 等级 | 用途 | 当前出口 |
-| --- | --- | --- |
-| 高级 `premium` | 对节点纯净度要求高的业务：AntiGravity、Gemini、Claude、GPT、Linux.do、Meta | 6 个美国 evomi 出口（无限额） |
-| 标准 `standard` | 其余所有不严格分组：Google、AI-Other、微软、Apple、YouTube、Telegram、GitHub、漏网之鱼 | 按地区追加，每次只保留纯净度前 5 |
+| 等级 | 用途 | 筛选方式 |
+|---|---|---|
+| `premium` | 使用者自行挑选、对 IP 要求严格的固定出口 | 通过连通性和 `expected_ip` 校验后保留；不受 `standard_max_exits` 限制，也不参与动态池纯净度排序。只配置自己独立确认可信的出口。 |
+| `standard` | 动态出口或较大的候选池 | 经探活和纯净度筛选，按质量排序、按实际出口 IP 去重，最后受 `standard_max_exits` 限制，默认最多 5 条。 |
 
-每个等级内部再按 `region` 分组。**单地区**时该地区组直接充当该等级的顶层，不多套一层；**多地区**时额外生成一个顶层 `url-test`，成员是各地区组，跨地区再选最快。
+`premium` / `standard` 由使用者在配置中指定，不根据供应商名称或代理自身的标签推断。
 
-```
-高级池（当前只有 US 一个地区 -> 地区组即顶层）
-└─ 家宽-美国高级-自动 (url-test)
-   ├─ 家宽-129 ... 家宽-134
+## 分组结构
 
-标准池（以后有多个地区 -> 多一层顶层）
-└─ 家宽-标准-自动 (url-test, 跨地区选最快)
-   ├─ 家宽-日本标准-自动 (url-test, 地区内选最快)
-   │  ├─ 家宽-jp-01 ...
-   ├─ 家宽-英国标准-自动 (url-test)
-   │  ├─ 家宽-gb-01 ...
-```
+出口先按等级、再按地区分组。只有一个地区时，该地区组可以直接作为等级顶层组；存在多个地区时，生成跨地区 `url-test` 组，各地区内部再独立测速。
 
-## 业务分组接线
+```text
+单地区
+└─ 等级组
+   └─ 出口
 
-```
-业务分组（名称不变）
-  |
-  +-- 第一项：家宽-<业务>-保底
-  |     |
-  |     +-- [高级业务] 家宽-美国高级-自动
-  |     +-- [普通业务] 家宽-标准-自动
-  |     +-- 原来的 <业务>-严选自动 / 严选故障转移 / 节点选择 / 自动选择
-  |
-  +-- 后续成员：原业务分组内容不变，保留手动选择
+多地区
+└─ 等级自动选择组（跨地区测速）
+   ├─ 地区 A 组（地区内测速）
+   │  └─ 地区 A 出口
+   └─ 地区 B 组（地区内测速）
+      └─ 地区 B 出口
 ```
 
-一个业务可以同时挂高级池和普通池（例如 `Claude` 同时在 `premium_services` 和 `standard_services` 里），顺序固定是 **高级 → 普通 → 原节点策略**。
+## 业务路由与回退
 
-## 故障回退三级
+使用者通过 `premium_services` 和 `standard_services` 指定业务使用哪些等级。一个业务可以同时使用两级出口，生成配置时按以下顺序回退：
 
-1. 高级池整体失败 → 落到普通池（如果该业务也配了普通池）
-2. 普通池也失败 → 落到原节点策略（严选自动 / 故障转移）
-3. 某业务所属的池在生成时就没有任何探测通过的出口 → 该业务完全不加家宽分组，原样直出
-4. **所有家宽全部失败** → `applyMihomoResidential` / `applySingBoxResidential` 直接返回原配置，所有业务分组一字不动地走原生节点，`自动选择` 本身就是对所有存活节点做 url-test 选最快
+1. 已配置且可用的 `premium` 组。
+2. 已配置且可用的 `standard` 组。
+3. 该业务原有的节点选择策略。
 
-国内直连、广告拦截和 FCM 保持原行为。`节点选择`、`自动选择`、`故障转移`及地域分组继续作为诊断和手动入口。
+如果没有家宽出口通过探测，生成器会保留原有业务分组。国内直连、广告拦截和 FCM 路由不依赖家宽出口。需要排在宽泛规则前的业务规则，应以 Mihomo 和 sing-box 构建器中的实际顺序为准。
 
-## Linux.do
+## 配置
 
-Linux.do 对数据中心 IP 检测严格，单独成组并走高级家宽池。规则 `DOMAIN-SUFFIX,linux.do` 放在 YouTube/Google 宽泛规则**之前**，避免被先匹配。它同时存在于 Mihomo 和 sing-box 两套配置里。
+仓库中的 [`server/config/residential.example.json`](server/config/residential.example.json) 是模板。填入真实出口后的完整配置通过 GitHub Actions Secret `GNS_RESIDENTIAL_JSON` 注入。不要把真实端点、账号密码、固定 IP 或私有订阅地址提交到仓库。
 
-Gemini Android APP 的 `robinfrontend-pa.googleapis.com`、`signaler-pa.googleapis.com`、`play-fe.googleapis.com`、`android.googleapis.com`、Firebase 安装与日志接口等后端域名也单独前置到 Gemini 规则，避免落入普通 Google 或 FCM 直连。
+| 字段 | 作用 |
+|---|---|
+| `enabled` | 启用或关闭家宽出口。 |
+| `relay_group` | 普通出口链路的中转测速组。 |
+| `premium_relay_group` | 高级出口专用的中转测速组。 |
+| `premium_relay_groups` | 允许为高级链路提供中转节点的业务组。 |
+| `standard_max_exits` | 每次生成配置时最多保留的标准出口数量，默认 `5`。 |
+| `probe_url` | 获取实际出口 IP 的地址。 |
+| `probe_timeout_ms` | 单个探测目标的代理超时，默认 `15000` 毫秒。 |
+| `connectivity_min_targets` | 必须通过的连通性目标数，默认 `2`。 |
+| `exits` | 使用者自行提供的代理定义。 |
+| `premium_services` | 使用高级出口的业务组。 |
+| `standard_services` | 使用标准出口的业务组。 |
 
-## Meta
+每条出口配置需要 `id`、`host`、`port`、`tier` 和 `region`。根据代理协议可能还需要用户名和密码。`scheme` 支持 `http` 或 `https`；认证方式应遵循你所使用代理的文档。不要把可用凭据粘贴到 issue、示例或提交记录中。
 
-Facebook、Instagram、Threads 对数据中心 IP 同样严格，新增独立 `Meta` 业务组并走高级家宽池。规则包括 `GEOSITE,facebook`、`facebook.com`、`fbcdn.net`、`instagram.com`、`cdninstagram.com`、`threads.net` 和关键字 `threads`，放在宽泛 Google 规则之前。Mihomo 与 sing-box 均有对应规则。
+`expected_ip` 可选。配置后会成为硬校验：实测出口 IP 不一致，该出口就会被拒绝。稳定固定出口可以填写；动态出口每轮可能变化，应留空，由 CI 读取当次实际出口。
 
-## 高级中转测速
+## 连通性探测
 
-高级家宽出口不再复用全部节点的 `中转-测速`，而是通过独立的 `中转-测速-高级` 中转组。该组只从 `premium_relay_groups` 列出的严格业务组取节点（例如 `Gemini-严选自动`、`AntiGravity-严选自动`），因此高级家宽的测速结果更贴近真实链路，不会让普通机场节点污染高级链路的健康判断。
+生成客户端配置前，CI 会通过每条代理探测默认的三个目标：
 
-## 配置字段
+1. IP 回显地址，响应必须包含有效的公网 IP。
+2. 中性 HTTPS 状态地址，响应状态码必须符合预期。
+3. 可检查正文特征的公共 API。
 
-`server/config/residential.json` 是本地私密配置，已经被 `.gitignore` 排除。部署时通过 `GNS_RESIDENTIAL_JSON` Secret 注入。
+默认至少两个目标通过才算可用，同时必须取得出口 IP。若配置了 `expected_ip`，实际值必须完全匹配。仅建立 TCP 连接不能证明代理可用。
 
-| 字段 | 说明 |
-| --- | --- |
-| `relay_group` | 中转测速分组名称，默认 `中转-测速` |
-| `premium_relay_group` | 高级家宽专用中转测速分组名称，默认 `中转-测速-高级` |
-| `premium_relay_groups` | 高级中转组只取这些业务组里的节点，例如 `["Gemini-严选自动"]` |
-| `standard_max_exits` | 普通池每次刷新保留的出口数，默认 5，按纯净度优先再延迟 |
-| `probe_url` | 云端检查家宽出口的地址 |
-| `probe_timeout_ms` | 单个家宽代理的检查超时 |
-| `exits` | HTTP 家宽代理列表，每项包含 `id`、`host`、`port`、`username`、`password`、`expected_ip`、`tier`、`region` |
-| `tier` | `premium`（高级）或 `standard`（标准），必填 |
-| `region` | ISO 国家代码，如 `US`、`JP`、`GB`，必填；用于地区分组和命名 |
-| `scheme` | `http`（默认）或 `https`。HTTPS 代理靠子域名 token 认证，`username`/`password` 可省略 |
-| `premium_services` | 走高级池的业务分组名列表 |
-| `standard_services` | 走普通池的业务分组名列表 |
+默认并发上限为 8，每条出口最多尝试 3 次。这样可以降低首次握手延迟造成的误淘汰，也不会并发压垮代理网关。探测失败的出口不会进入生成配置。
 
-### 固定出口与动态出口
+## 纯净度与代理风险筛选
 
-`expected_ip` 是可选的硬校验：设了就要求每次探测的出口 IP 完全一致，不一致的出口直接淘汰。
-evomi 这类**固定 IP** 家宽应该设。ur.io 这类**动态出口**代理同一个地址每次可能落不同 IP，
-如果设了 `expected_ip` 会把大量可用节点误杀，所以**不要设**，只校验"能拿到出口 IP"。
+连通性与 IP 信誉是两件事。能通过代理访问外网，只能说明链路可用，不能证明出口是家宽或适合敏感业务。
 
-动态出口代理的延迟通常远高于固定家宽（实测中位数 12 秒），`probe_timeout_ms` 要给到
-25000 以上，否则会在 CI 上被系统性超时淘汰。
+`standard` 池会把本地加载、经过校验的社区数据集与 PTR、ASN/组织信息合并判断：
 
-### 追加新地区家宽
+- [OpenASN](https://github.com/openasn/openasn)：ASN 和网络类别数据。
+- [open-anonymous-ip](https://github.com/davidscarth/open-anonymous-ip)：hosting、公开代理、VPN、Tor 和住宅代理标记。
+- [Merged-IP-Data](https://github.com/NetworkCats/Merged-IP-Data)：合并代理、Tor、Private Relay 和 CDN 等数据。
+- PTR 反查与 ASN/组织名称：补充网络归属和反向域名证据。
 
-只需要在 `exits` 里加几条对应 `tier` / `region` 的出口，不用改 `premium_services` / `standard_services`：
+数据库版本和 SHA-256 校验值记录在[部署工作流](.github/workflows/deploy-gns-container.yml)。查询失败或缺少数据不能当成“纯净”的正面证据。
 
-```json
-{ "id": "jp-03", "host": "...", "port": 12345, "username": "...", "password": "...",
-  "expected_ip": "198.51.100.3", "tier": "standard", "region": "JP" }
-```
+当前评分从 100 分起算：
 
-普通池会自动多出一个 `家宽-日本标准-自动` 成员；如果日本原本没有出口，则自动新建该地区组。高级池同理。某个地区所有出口探测失败时，该地区组不会生成，顶层自动只保留存活地区。
+| 证据 | 处理方式 |
+|---|---|
+| 住宅代理、VPN、Tor 或 CDN/Anycast 标记 | 分数置为 `0`。 |
+| hosting 标记 | 扣 `50` 分。 |
+| 公开代理标记 | 扣 `30` 分。 |
+| 移动网络标记 | 扣 `10` 分。 |
+| 命中已识别的数据中心 ASN 或组织 | 分数置为 `0`。 |
+| PTR 含 `compute`、`vps`、`server`、`hosting` 或 `datacenter` | 分数置为 `0`。 |
+| PTR 含 `.static.` | 分数最高为 `50`。 |
+| 没有可用 ASN/组织和 PTR 信息 | 扣 `50` 分。 |
+| 多条配置出口共用一个实测 IP | 每个重复出口再扣 `20` 分，最多扣 `40`。 |
 
-### 探测与筛选
+标准池会排除明确命中 hosting、proxy、mobile、住宅代理、VPN、Tor、CDN/Anycast、数据中心 ASN 或数据中心 PTR 的出口。剩余出口先按纯净度分数从高到低排序，再按探测延迟从低到高排序；同一实测出口 IP 只保留一条，最后截取 `standard_max_exits` 条。
 
-生成配置前会逐个检查家宽代理。只有成功返回出口 IP，并且与 `expected_ip` 一致的代理才会进入生成结果。没有通过检查的出口不会进入客户端配置。
+这些规则是偏保守的启发式判断，不是永久信誉保证。数据库可能缺失或相互矛盾；单一的 `residential` 标签不能推翻相冲突的 PTR、ASN、hosting 或代理证据。使用者应查看 CI 探测结果，并自行决定是否接受候选出口。
 
-客户端加载配置后，`家宽-<地区><等级>-自动` 分组继续对完整链路做 URL 测速。这样中转节点故障、家宽代理故障和线路变慢都会由客户端健康检查处理。
+## 部署自己的 fork
 
-### 纯净度检测与免费额度
+1. Fork 本仓库，并为自己的部署配置 GitHub Actions。
+2. 以 `server/config/residential.example.json` 为起点，把示例端点和凭据换成自己拥有或获准使用的出口。
+3. 将填好的 JSON 作为 `GNS_RESIDENTIAL_JSON` Actions Secret；其他上游源、部署地址和鉴权项也应配置为自己的 Secret。
+4. 上游来源和部署凭据留在 Actions Secrets，不提交填好的配置或生成订阅。
+5. 运行工作流，检查出口探测结果后再分发订阅。
 
-普通池在每次刷新时对全部通过出口做**一次**批量纯净度查询，使用 `ip-api.com/batch` 免费接口。它按请求限速（45 请求/分钟）而不是按 IP 限速，一次 POST 最多查 100 个 IP，所以 50 个普通出口每半小时只消耗 1 个请求，约 48 请求/天，**没有月配额上限**。
+每个 fork 管理自己的出口清单和 CI 输入。本项目不依赖或发布维护者的本机节点池、代理凭据或个人订阅。
 
-评分公式从 100 分起扣：
+## 本地测试
 
-| 扣分项 | 分值 |
-| --- | --- |
-| `hosting=true` | -50 |
-| `proxy=true` | -30 |
-| `mobile=true` | -10 |
-| ASN 命中云厂商 | -40 |
-| PTR 含 `compute`/`vps`/`server`/`hosting`/`datacenter`/`.static.` | -40 |
-
-云厂商标记刻意排除 HiNet、Chunghwa、KDDI、NTT、SoftBank、Singtel、PCCW 等真实家宽运营商，避免误杀。普通池按纯净度降序、同分按延迟升序、同出口 IP 去重，只保留 `standard_max_exits` 条。高级池是固定家庭 IP，不做纯净度裁剪。纯净度接口失败时普通池仍可用，只是排到末尾。
-
-## 本地验证
+安装 Node.js 24 后，在仓库根目录运行：
 
 ```bash
 cd server
@@ -132,8 +123,4 @@ npm ci
 node --test
 ```
 
-生成订阅时，`MIHOMO_BIN` 和 `SINGBOX_BIN` 指向可执行文件即可同时校验 Mihomo YAML 与 sing-box JSON。
-
-当前仓库对应私有 GitHub 仓库 `lingion/swcc-residential`，Cloudflare Worker 名称是 `gns-residential`，独立路由是 `gns-residential.qdp.qzz.io/*`。GitHub Actions 每 30 分钟生成并部署一次，不会覆盖原来的 `gns-edge`。
-
-订阅令牌、Cloudflare 凭据和家宽代理凭据只保存在 GitHub Actions Secrets 与本机的 `~/.config/gns/residential.env` 中，不进入仓库。
+生成配置还需要 `GNS_RESIDENTIAL_JSON` 以及部署工作流指定的离线情报数据库。Mihomo 和 sing-box 原生校验所需二进制由 CI 工作流下载，或通过相应环境变量指定。

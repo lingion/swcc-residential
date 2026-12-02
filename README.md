@@ -2,7 +2,7 @@
 <p align="center"><strong>Socialism with Chinese Characteristics Node Selector · 中国特色社会主义节点选择器</strong></p>
 <p align="center">Cloud-probed dual-core (Mihomo &amp; sing-box 1.12+) network routing and edge node quality orchestration system tailored for the Mainland China network environment.</p>
 
-> This branch is the residential-egress edition. See [RESIDENTIAL.md](RESIDENTIAL.md) for the chain layout and private exit configuration.
+> This repository supports optional, operator-supplied residential egress. See [the English guide](RESIDENTIAL.en.md) for configuration, screening, and fork deployment. Exit credentials and operator-specific endpoints are not included.
 
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
@@ -15,6 +15,7 @@ Key capabilities:
 - **Dual-core profile parity:** Generates synchronized **Mihomo YAML** and **sing-box 1.12+ JSON** (using remote `.srs` rule sets, modern DNS server structs, `default_domain_resolver`, and action-based sniffing) from a single probe pass, verified natively by `mihomo -t` and `sing-box check`.
 - **Mainland-first traffic governance:** Prioritizes domestic direct routing for LAN, Mainland domains/IPs, localized Microsoft/Apple Mainland services, and Android FCM push channels to minimize latency and avoid unnecessary international hops.
 - **Multi-service egress verification:** Independently probes egress IP consensus, multi-round stability, IPv6 cleanliness, TLS handshake integrity, and service-level availability for international developer and AI research platforms (**OpenAI / GPT**, **Claude**, **Gemini**, **AntiGravity**, and **Google**).
+- **Optional residential egress screening:** Validates operator-supplied exits through real proxy connections, multiple connectivity targets, offline ASN/anonymity intelligence, PTR evidence, egress-IP deduplication, and a configurable standard-pool limit.
 - **Transparent proxy ready:** Exposes `mixed` (`7890`), `redirect` (`7892`), `tproxy` (`7893`), DNS (`1053`), domain sniffing, and Clash API (`127.0.0.1:9090`) out of the box for Linux/Android TPROXY deployments (e.g., Box for Root, Surfing, AsteriskMETA, Zashboard).
 
 ## Quick start
@@ -47,6 +48,25 @@ All candidate nodes are probed through isolated single-node runtime instances. N
 | **International Developer & AI Services** | Strictly ordered: `AntiGravity` -> `Gemini` -> `Claude` -> `GPT` -> `YouTube` / `Google` / `Telegram` / `GitHub`. Unmatched overseas traffic enters `漏网之鱼` (never leaks to `DIRECT`). |
 
 See [Mihomo builder](server/src/groups.mjs), [sing-box builder](server/src/singbox.mjs), and [routing sources](server/RULE-SOURCES.md).
+
+## Residential egress and IP screening
+
+Residential egress is optional. The repository contains a configuration template, not a working exit list. Each operator supplies their own exits and credentials through the `GNS_RESIDENTIAL_JSON` GitHub Actions secret; never commit real proxy credentials, fixed exit addresses, or private profile URLs.
+
+For each configured exit, CI checks the actual egress IP and probes three independent targets: an IP echo endpoint, a neutral HTTPS status endpoint, and a public API response body. By default, at least two targets must pass. If `expected_ip` is configured, the observed IP must match it. Probe concurrency and retries are bounded to avoid overwhelming gateways.
+
+Purity screening combines locally downloaded, checksum-verified datasets—[OpenASN](https://github.com/openasn/openasn), [open-anonymous-ip](https://github.com/davidscarth/open-anonymous-ip), and [Merged-IP-Data](https://github.com/NetworkCats/Merged-IP-Data)—with PTR and ASN/organization evidence. Hosting, public proxy, VPN, Tor, residential-proxy, CDN/anycast, and data-center signals are penalized or excluded. Standard exits are ranked by purity, then latency, deduplicated by observed egress IP, and limited by `standard_max_exits` (default `5`). Fixed premium exits remain governed by the operator's own configuration and are not counted against the standard limit.
+
+These are evidence-based heuristics, not a guarantee that an IP is permanently residential or reputation-clean. A single `residential` label does not override conflicting ASN, PTR, or proxy-database evidence. Dataset versions and checksums are maintained in the [deployment workflow](.github/workflows/deploy-gns-container.yml).
+
+### Use your own fork
+
+1. Fork this repository and configure deployment secrets for your own source feeds, worker, and authentication tokens.
+2. Copy [the residential example](server/config/residential.example.json) into your private configuration; replace every example endpoint and credential with values you control.
+3. Store the complete residential JSON as `GNS_RESIDENTIAL_JSON` in your fork's Actions secrets. Do not commit the populated file.
+4. Run the workflow and inspect its probe report before distributing generated subscriptions.
+
+The project does not require or publish the maintainer's local node pool. Each fork supplies and tests its own sources and residential exits.
 
 ## Cloud refresh & verification
 

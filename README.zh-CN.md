@@ -2,7 +2,7 @@
 <p align="center"><strong>SWCC Node Selector (Socialism with Chinese Characteristics Node Selector)</strong></p>
 <p align="center">立足中国大陆实际网络环境，面向跨境学术科研、开发者国际协作与多云服务互联的云端节点质量观测与双内核（Mihomo / sing-box 1.12+）智能路由编排系统。</p>
 
-> 当前目录是家宽出口版本。链路顺序和私密出口配置见 [RESIDENTIAL.md](RESIDENTIAL.md)。
+> 本项目支持由使用者自行提供家宽出口。配置、筛选和 fork 部署方式见 [RESIDENTIAL.md](RESIDENTIAL.md)。仓库不包含可用出口或运营者的私有节点配置。
 
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
@@ -17,6 +17,7 @@
 - **中国大陆场景深度定制**：国内局域网、主流中文互联网、`Microsoft@cn`、`Apple@cn` 及 Android FCM 推送通道优先「国内直连」，最大限度保障本土业务低延迟与稳定性；国际研发与科研服务按需精细分流。
 - **Mihomo + sing-box 1.12+ 双内核全对齐**：一次云端实测同步产出 Mihomo YAML 与 sing-box 1.12+ JSON（完整支持远端 `.srs` 二进制规则集、1.12+ 新版 DNS 结构体、`default_domain_resolver` 与路由层域名嗅探），CI 阶段同时执行 `mihomo -t` 与 `sing-box check` 原生校验。
 - **多维度服务可用性实测与失败关闭**：围绕 **GPT (OpenAI)**、**Claude**、**AntiGravity**、**Gemini**、**Google** 建立独立探测管线，自动剔除 TLS 握手重置（`ECONNRESET`）、443 超时、出口漂移与地区不兼容节点。
+- **可选家宽出口与多源纯净度筛选**：通过真实代理连接、多目标连通性、离线 ASN/匿名代理情报、PTR 证据和出口 IP 去重，筛选使用者自行配置的家宽出口。
 - **透明代理与现代化面板原生兼容**：内置 `mixed (7890)`、`redirect (7892)`、`tproxy (7893)`、DNS (`1053`)、域名嗅探与 `127.0.0.1:9090` 控制接口，适配 Linux/Android 端 TPROXY 透明代理（Box for Root / Surfing / AsteriskMETA）及 Zashboard 面板。
 
 ## 快速开始
@@ -50,6 +51,25 @@
 
 完整规则实现见 [Mihomo 分组构建器](server/src/groups.mjs)、[sing-box 构建器](server/src/singbox.mjs) 及 [分流规则来源说明](server/RULE-SOURCES.md)。
 
+## 家宽出口与 IP 纯净度筛选
+
+家宽出口为可选功能。仓库只提供配置模板，不附带可用出口。每位使用者通过自己 fork 的 GitHub Actions Secret `GNS_RESIDENTIAL_JSON` 提交出口配置和凭据；真实代理账号、固定出口 IP 和私有订阅地址不得写入 Git。
+
+CI 会通过每个代理查询实际出口 IP，并探测三个独立目标：IP 回显、中性 HTTPS 状态地址、以及能校验正文特征的公共 API。默认至少两个目标通过才算连通；配置了 `expected_ip` 时还必须与实测出口完全一致。探测并发和重试次数均有上限，避免把网关打满。
+
+纯净度判断综合使用校验过哈希值的离线数据集：[OpenASN](https://github.com/openasn/openasn)、[open-anonymous-ip](https://github.com/davidscarth/open-anonymous-ip) 和 [Merged-IP-Data](https://github.com/NetworkCats/Merged-IP-Data)，并结合 PTR、ASN 和组织信息。hosting、公开代理、VPN、Tor、住宅代理、CDN/Anycast 和机房特征会扣分或淘汰。普通 `standard` 出口先按纯净度排序，同分再比较延迟，按实测出口 IP 去重，最后受 `standard_max_exits` 限制，默认最多 5 条。使用者自行配置的固定 `premium` 出口不占用这个普通池上限。
+
+这些判断是基于多源数据的启发式筛选，不能保证 IP 永久属于家宽或信誉始终良好。单个数据源的 `residential` 标签不能覆盖相冲突的 ASN、PTR 或代理库证据。数据集版本和 SHA-256 校验值以[部署工作流](.github/workflows/deploy-gns-container.yml)为准。
+
+### 使用自己的 fork
+
+1. Fork 本仓库，为自己的上游节点源、Worker 和鉴权配置 Actions Secrets。
+2. 复制[家宽配置示例](server/config/residential.example.json)到私有配置中，把示例域名和凭据全部换成自己有权使用的出口。
+3. 将完整配置作为 `GNS_RESIDENTIAL_JSON` secret 保存，不要提交填好凭据的 JSON。
+4. 运行工作流并检查出口探测结果，再分发生成的订阅。
+
+项目不依赖也不会发布维护者本机的节点池。每个 fork 都应使用自己的节点源和家宽出口，并由自己的 CI 完成探测。
+
 ## 云端自动刷新与双内核校验
 
 GitHub Actions 按 `*/30 * * * *`（每小时 00 分和 30 分）自动调度全量实测：
@@ -80,18 +100,5 @@ cd server && npm ci && node --test
 ## 合规与使用声明
 
 本项目为开源网络工程与多协议路由质量观测工具，旨在用于合法的跨境学术研究、国际开发者技术协作、多云网络链路测速与连通性质量治理。请使用者严格遵守所在地相关法律法规及目标服务的使用条款。
-
-## 维护者配置
-
-| 保存位置 | 配置项 | 用途 |
-| --- | --- | --- |
-| GitHub Actions Secrets | `GNS_SOURCES_JSON` | 私有上游订阅地址和自建节点定义。生成器要求 JSON 中含非空的 `sources` 数组 |
-| GitHub Actions Secrets | `CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN` | 向对应账号部署 Worker 并配置运行时密钥 |
-| GitHub Actions Secrets | `GNS_EXTERNAL_URL`、`GNS_WORKER_ROUTE`、`GNS_WORKER_ZONE` | 服务地址、Worker 路由匹配模式和对应的 Cloudflare 区域。部署时由 runner 生成配置 |
-| GitHub Actions Secrets | `GNS_TOKEN`、`GNS_ADMIN_TOKEN` | 边缘 Worker 的订阅、状态与管理访问凭据 |
-| GitHub Actions Secrets，可选 | `GNS_AI_STUDIO_API_KEY`、`GNS_ANTIGRAVITY_TOKEN` | 对 AI Studio 和 AntiGravity 追加带凭据的探测 |
-| 订阅入口 Worker 的 Secrets | `GNS_PUBLIC_TOKEN`、`GNS_EDGE_TOKEN` | 前者验证客户端，后者用于入口向边缘 Worker 取订阅，应与边缘的 `GNS_TOKEN` 对应 |
-
-公开仓库中的 [sources.json](server/config/sources.json) 是空模板。真实订阅地址、带令牌的客户端链接和生成的节点 YAML 都含有访问凭据，请保存在私有配置中。
 
 工作流与部署细节见 [GitHub Actions 配置](.github/workflows/deploy-gns-container.yml)和[架构说明](server/WORKERS-MIGRATION.md)。维护代码时，可在已安装 Node.js 24 和项目依赖的环境中进入 `server/`，执行 `node --test` 运行契约测试。

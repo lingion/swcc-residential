@@ -360,3 +360,82 @@ export class IpIntelligence {
     }
   }
 }
+
+const OFFLINE_DATACENTER_MARKERS = [
+  'amazon', 'aws', 'cloudflare', 'digitalocean', 'gocodeit', 'google', 'hetzner',
+  'linode', 'm247', 'oracle', 'ovh', 'vultr', 'xenyth', 'as835',
+];
+
+function offlineAsnText(record) {
+  const asn = record?.asn ?? record?.autonomous_system_number ?? '';
+  const org = record?.as_org ?? record?.autonomous_system_organization ?? '';
+  return `${asn ? `AS${asn}` : ''} ${org}`.trim();
+}
+
+function mergeOfflineIntel(openAsn, anonymous, merged, reverse) {
+  const asn = openAsn?.asn ?? merged?.asn?.autonomous_system_number ?? null;
+  const org = openAsn?.as_org ?? merged?.asn?.autonomous_system_organization ?? '';
+  const as = offlineAsnText({ asn, org });
+  const anonymousProxy = anonymous || {};
+  const mergedProxy = merged?.proxy || {};
+  const openVerdict = openAsn?.core_verdict || '';
+  const haystack = `${as} ${merged?.asn?.as_domain || ''}`.toLowerCase();
+  const marker = OFFLINE_DATACENTER_MARKERS.find((item) => haystack.includes(item));
+  return {
+    as,
+    isp: org,
+    org,
+    asn,
+    hosting: Boolean(
+      anonymousProxy.is_hosting_provider || mergedProxy.is_hosting ||
+      openAsn?.datacenter_range || openAsn?.hosting_extra || openVerdict === 'hosting',
+    ),
+    proxy: Boolean(
+      anonymousProxy.is_public_proxy || anonymousProxy.is_anonymous ||
+      mergedProxy.is_proxy || mergedProxy.is_anonymous ||
+      openVerdict === 'vpn' || openVerdict === 'tor_exit' || openVerdict === 'relay',
+    ),
+    mobile: Boolean(openAsn?.mobile_carrier || openVerdict === 'mobile'),
+    vpn: Boolean(anonymousProxy.is_anonymous_vpn || mergedProxy.is_vpn || openAsn?.vpn_range),
+    tor: Boolean(anonymousProxy.is_tor_exit_node || mergedProxy.is_tor),
+    residentialProxy: Boolean(anonymousProxy.is_residential_proxy),
+    cdn: Boolean(mergedProxy.is_cdn || openAsn?.cdn),
+    datacenterMarker: marker || '',
+    openVerdict,
+    openSources: openAsn?.core_sources || [],
+    reverse: reverse || '',
+  };
+}
+
+export async function openOfflineIpIntel({ openAsnPath = '', anonymousPath = '', mergedPath = '' } = {}) {
+  const [{ default: maxmind }, dnsPromises] = await Promise.all([
+    import('maxmind'),
+    import('node:dns/promises'),
+  ]);
+  const load = async (filePath) => (filePath ? maxmind.open(filePath) : null);
+  const [openAsn, anonymous, merged] = await Promise.all([
+    load(openAsnPath),
+    load(anonymousPath),
+    load(mergedPath),
+  ]);
+  return {
+    async lookup(ip) {
+      const [reverse, openAsnRecord, anonymousRecord, mergedRecord] = await Promise.all([
+        dnsPromises.reverse(ip).catch(() => []),
+        Promise.resolve(openAsn?.get(ip) || null),
+        Promise.resolve(anonymous?.get(ip) || null),
+        Promise.resolve(merged?.get(ip) || null),
+      ]);
+      return {
+        ip,
+        ...mergeOfflineIntel(openAsnRecord, anonymousRecord, mergedRecord, reverse[0] || ''),
+        sources: {
+          openasn: Boolean(openAsnRecord),
+          anonymous: Boolean(anonymousRecord),
+          merged: Boolean(mergedRecord),
+          ptr: reverse.length > 0,
+        },
+      };
+    },
+  };
+}

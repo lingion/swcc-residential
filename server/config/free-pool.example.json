@@ -63,34 +63,24 @@
       "url": "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/clash.yml"
     },
     {
-      "id": "v2ray-splitted-vmess",
-      "name": "mahdibland/V2RayAggregator vmess",
-      "url": "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/splitted/vmess.txt"
+      "id": "free18",
+      "name": "free18/v2ray",
+      "url": "https://raw.githubusercontent.com/free18/v2ray/main/c.yaml"
     },
     {
-      "id": "v2ray-splitted-trojan",
-      "name": "mahdibland/V2RayAggregator trojan",
-      "url": "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/splitted/trojan.txt"
+      "id": "erma-reachable",
+      "name": "ermaozi/get_subscribe reachable",
+      "url": "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/reachable/v2ray.txt"
     },
     {
-      "id": "v2ray-splitted-ss",
-      "name": "mahdibland/V2RayAggregator ss",
-      "url": "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/splitted/ss.txt"
+      "id": "erma-untested",
+      "name": "ermaozi/get_subscribe untested",
+      "url": "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/untested/clash.yml"
     },
     {
-      "id": "v2ray-sub-merge",
-      "name": "mahdibland/V2RayAggregator merged",
-      "url": "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt"
-    },
-    {
-      "id": "nomorewalls-yaml",
-      "name": "peasoft/NoMoreWalls yaml",
-      "url": "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.yml"
-    },
-    {
-      "id": "eternity-yaml",
-      "name": "mahdibland/Eternity yaml",
-      "url": "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/Eternity.yml"
+      "id": "aliilapro",
+      "name": "ALIILAPRO/v2rayNG-Config",
+      "url": "https://raw.githubusercontent.com/ALIILAPRO/v2rayNG-Config/main/sub.txt"
     },
     {
       "id": "anaer-clash",

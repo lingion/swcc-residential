@@ -487,7 +487,9 @@ export async function screenFreePool(config, candidates, {
     let agent = null;
     try {
       proc = spawn(mihomoBin, ['-d', workDir], { stdio: 'ignore' });
-      const ready = await waitForPort(controllerPort, 20000);
+      // A shard holds hundreds of proxy definitions, so mihomo needs more than
+      // the default window to parse them and open the controller port.
+      const ready = await waitForPort(controllerPort, 60000);
       if (!ready) throw new Error(`mihomo startup timeout on port ${controllerPort}`);
       agent = new ProxyAgent(`http://127.0.0.1:${mixedPort}`);
 
@@ -637,7 +639,9 @@ export async function probeFreePool(config, poolEntries, {
     let agent = null;
     try {
       proc = spawn(mihomoBin, ['-d', workDir], { stdio: 'ignore' });
-      const ready = await waitForPort(controllerPort, 20000);
+      // A shard holds hundreds of proxy definitions, so mihomo needs more than
+      // the default window to parse them and open the controller port.
+      const ready = await waitForPort(controllerPort, 60000);
       if (!ready) throw new Error(`mihomo startup timeout on port ${controllerPort}`);
       agent = new ProxyAgent(`http://127.0.0.1:${mixedPort}`);
 

@@ -706,6 +706,29 @@ test('SingBoxBuilder aligns protocols, 3-layer groups, fail-closed pools, and 1.
   assert.equal(toSingBoxOutbound({ type: 'ss', server: 'c.com', port: 8388, cipher: 'aes-256-gcm', password: 'pw' }, 's1').type, 'shadowsocks');
 });
 
+test('sing-box drops the XTLS flow variants it does not implement', () => {
+  // sing-box implements the plain vision flow only. Xray's Reality UDP
+  // variant makes the kernel abort the whole configuration.
+  const supported = toSingBoxOutbound({
+    type: 'vless',
+    server: 'a.com',
+    port: 443,
+    uuid: 'u',
+    flow: 'xtls-rprx-vision',
+  }, 'f1');
+  assert.equal(supported.flow, 'xtls-rprx-vision');
+
+  const unsupported = toSingBoxOutbound({
+    type: 'vless',
+    server: 'a.com',
+    port: 443,
+    uuid: 'u',
+    flow: 'xtls-rprx-vision-udp443',
+  }, 'f2');
+  assert.equal(unsupported.flow, undefined, 'an unsupported flow must be dropped, not forwarded');
+  assert.equal(unsupported.type, 'vless', 'the node itself stays usable');
+});
+
 test('Orchestrator deduplicates concurrent refreshes and falls back to last valid YAML on error', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gns-test-'));
   try {

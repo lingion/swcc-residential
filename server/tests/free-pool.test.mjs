@@ -9,6 +9,7 @@ import {
   fillFreePool,
   normalizeFreeNode,
   normalizeFreePoolConfig,
+  probeFreePool,
   scoreFreePurity,
   selectFreePoolPublishable,
   sharedEgressPenalty,
@@ -374,4 +375,68 @@ test('Free pool shared-egress penalty is logarithmic and capped', () => {
   assert.ok(sharedEgressPenalty(2) > 0);
   assert.ok(sharedEgressPenalty(32) > sharedEgressPenalty(4));
   assert.equal(sharedEgressPenalty(10000), 30);
+});
+
+test('Free pool probing uses a fresh proxy agent per node', async () => {
+  // Undici keeps pooled connections alive, and a pooled connection still
+  // carries the tunnel of the node that opened it. Reusing one agent across
+  // nodes made every probe report the previous node's egress IP, so a pool of
+  // hundreds of nodes collapsed onto a handful of exits and the published set
+  // never reached the publish target.
+  const agents = [];
+  const closed = [];
+  const probed = [];
+  const poolEntries = ['a', 'b', 'c'].map((id, index) => ({
+    delay_ms: index,
+    meta: {
+      fingerprint: id,
+      sourceId: 'src',
+      proxyDict: { name: id, type: 'trojan', server: `${id}.example.com`, port: 443 },
+    },
+  }));
+
+  const results = await probeFreePool(
+    {
+      enabled: true,
+      sources: [{ id: 'src' }],
+      probeTargets: [],
+      connectivityMinTargets: 1,
+      probeTimeoutMs: 1000,
+    },
+    poolEntries,
+    {
+      mihomoBin: '/usr/bin/true',
+      concurrency: 1,
+      attempts: 1,
+      startMihomo: async () => ({ kill: () => {}, exitCode: 0, killed: false }),
+      selectProxy: async () => {},
+      createProbeAgent: () => {
+        const agent = { id: agents.length };
+        agents.push(agent);
+        return {
+          id: agent.id,
+          close: async () => {
+            closed.push(agent.id);
+          },
+        };
+      },
+      probeNode: async (_config, agent) => {
+        probed.push(agent.id);
+        return { ok: true, egress_ip: `198.51.100.${agent.id + 1}` };
+      },
+    },
+  );
+
+  // Every node gets its own agent, and the previous agent is closed first.
+  assert.equal(agents.length, 3);
+  assert.deepEqual(probed, [0, 1, 2]);
+  // The first two agents are closed when the next node is probed; the last
+  // one is closed when the shard finishes.
+  assert.deepEqual(closed, [0, 1, 2]);
+  // Each node therefore reports its own egress IP.
+  assert.deepEqual(results.map((item) => item.egress_ip), [
+    '198.51.100.1',
+    '198.51.100.2',
+    '198.51.100.3',
+  ]);
 });

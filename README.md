@@ -26,6 +26,11 @@ Paste the private profile URL provided by your deployment operator into a compat
 - **sing-box 1.12+ clients:** `/singbox/<token>` or `/sub/<token>?format=singbox`
 - **Deployment status:** `/status/<token>` (returns `generated_at`, active node count, and per-service strict pool sizes)
 
+An optional, fully separate free-node subscription is also available. It uses its own sources, its own token, its own groups and its own rules, and never mixes with the residential exits:
+
+- **Free-node profile:** `/free/<free-token>`
+- **Free-node status:** `/free-status/<free-token>` (returns pool size, alive count, published count and region coverage)
+
 ## Service quality gates
 
 All candidate nodes are probed through isolated single-node runtime instances. Nodes are named from verified egress IP and facility intelligence rather than unverified upstream labels.
@@ -67,6 +72,21 @@ These are evidence-based heuristics, not a guarantee that an IP is permanently r
 4. Run the workflow and inspect its probe report before distributing generated subscriptions.
 
 The project does not require or publish the maintainer's local node pool. Each fork supplies and tests its own sources and residential exits.
+
+## Free-node pool and screening
+
+The free-node pool is an optional, fully separate subscription. It pulls public free feeds, screens them in CI and publishes a second profile. It shares no source, no token, no group and no rule with the residential subscription, and it never influences the residential exit selection.
+
+The pipeline runs in four stages:
+
+1. **Collect.** Public feeds are fetched and parsed. Each source is capped by `per_source_limit`, and duplicates across feeds are dropped by HMAC fingerprint. Subscription metadata labels such as remaining traffic, reset date and plan expiry are discarded.
+2. **Health screen.** The Mihomo delay API tests candidates concurrently under a bounded size and time budget. Only survivors enter the pool.
+3. **Detailed probe.** Each worker owns its own Mihomo process and select group, so the observed egress IP always belongs to the node under test. Three independent targets are probed concurrently: an IP echo endpoint, a neutral HTTPS status endpoint, and a public API response body. At least two must pass.
+4. **Rank and publish.** Purity scoring reuses the same offline datasets and PTR/ASN evidence as the residential path. Nodes are ranked by purity, then connectivity, then latency, and published under a separate profile.
+
+A free public node is datacenter-hosted by nature, so a datacenter ASN or a public-proxy listing is a **ranking signal**, not an automatic rejection. Tor exit nodes, tagged residential proxies and CDN/anycast ranges are excluded outright. Because free feeds publish many aliases for the same endpoint, a shared egress IP is penalised logarithmically rather than linearly, and `max_per_egress` allows several nodes per exit. The first selection pass takes one node per distinct egress IP so the published set covers as many distinct exits as possible.
+
+Configuration lives in `server/config/free-pool.example.json` and is supplied through the `GNS_FREE_POOL_JSON` secret. The free-pool step is non-fatal by design: public feed availability is outside this project's control, so a failure warns and leaves the residential subscription untouched.
 
 ## Cloud refresh & verification
 

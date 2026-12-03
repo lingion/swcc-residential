@@ -1,0 +1,373 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { ConfigValidator } from '../src/validator.mjs';
+import {
+  buildFreePoolConfig,
+  collectFreePoolCandidates,
+  countryLabel,
+  fillFreePool,
+  normalizeFreeNode,
+  normalizeFreePoolConfig,
+  scoreFreePurity,
+  selectFreePoolPublishable,
+  sharedEgressPenalty,
+  summarizeFreePool,
+} from '../src/free_pool.mjs';
+
+function baseConfig(overrides = {}) {
+  return {
+    enabled: true,
+    pool_size: 500,
+    publish_size: 100,
+    per_source_limit: 200,
+    ...overrides,
+  };
+}
+
+function clashSource(id, names) {
+  return {
+    proxies: names.map((name, index) => ({
+      name,
+      type: 'trojan',
+      server: `${id}-${index}.example.com`,
+      port: 443,
+      password: `pw-${id}-${index}`,
+      sni: 'example.com',
+    })),
+  };
+}
+
+test('Free pool config normalizes limits and rejects an oversized publish target', () => {
+  const config = normalizeFreePoolConfig(baseConfig({
+    sources: [{ id: 'a', url: 'https://a.example.com/sub' }],
+  }));
+  assert.equal(config.poolSize, 500);
+  assert.equal(config.publishSize, 100);
+  assert.equal(config.perSourceLimit, 200);
+  assert.equal(config.connectivityMinTargets, 2);
+  assert.equal(config.sources.length, 1);
+  assert.equal(config.effectivePoolSize, 200);
+  assert.equal(config.effectivePublishSize, 100);
+
+  assert.throws(() => normalizeFreePoolConfig(baseConfig({
+    publish_size: 600,
+    pool_size: 500,
+    sources: [{ id: 'a', url: 'https://a.example.com/sub' }],
+  })), /publish_size cannot exceed pool_size/);
+
+  assert.throws(() => normalizeFreePoolConfig({ enabled: true, sources: [] }), /at least one enabled source/);
+  assert.equal(normalizeFreePoolConfig({ enabled: false, sources: [] }), null);
+});
+
+test('Free node normalization keeps real nodes and drops subscription metadata labels', () => {
+  const good = normalizeFreeNode({
+    name: 'HK-01 premium relay',
+    type: 'trojan',
+    server: 'hk.example.com',
+    port: '443',
+    password: 'secret',
+  }, '[FREE-1]', 'source-1');
+  assert.equal(good.valid, true);
+  assert.equal(good.meta.proxyDict.port, 443);
+  assert.equal(good.meta.proxyDict.udp, true);
+  assert.ok(good.meta.fingerprint);
+
+  for (const junk of ['剩余流量：100GB', '距离下次重置：30天', '套餐到期：2026-01-01', '官网 https://example.com']) {
+    const result = normalizeFreeNode({
+      name: junk,
+      type: 'trojan',
+      server: 'x.example.com',
+      port: 443,
+    }, '[FREE-1]', 'source-1');
+    assert.equal(result.valid, false, `expected '${junk}' to be rejected`);
+  }
+
+  const noServer = normalizeFreeNode({ name: 'node', type: 'trojan', port: 443 }, '[FREE-1]', 'source-1');
+  assert.equal(noServer.valid, false);
+});
+
+test('Free pool collection honours the per-source limit', async () => {
+  const config = normalizeFreePoolConfig(baseConfig({
+    pool_size: 6,
+    publish_size: 6,
+    per_source_limit: 3,
+    sources: [
+      { id: 'a', url: 'https://a.example.com/sub' },
+      { id: 'b', url: 'https://b.example.com/sub' },
+    ],
+  }));
+
+  const payloads = {
+    'https://a.example.com/sub': JSON.stringify(clashSource('a', ['a1', 'a2', 'a3', 'a4', 'a5'])),
+    'https://b.example.com/sub': JSON.stringify(clashSource('b', ['b1', 'b2', 'b3'])),
+  };
+  const fetchImpl = async (url) => payloads[url];
+
+  const { candidates, perSource } = await collectFreePoolCandidates(config, { fetchImpl });
+  assert.equal(candidates.length, 6);
+  assert.equal(perSource.a.kept, 3);
+  assert.equal(perSource.b.kept, 3);
+});
+
+test('Free pool fill interleaves live candidates from every source by delay', () => {
+  const config = normalizeFreePoolConfig(baseConfig({
+    pool_size: 4,
+    publish_size: 4,
+    per_source_limit: 10,
+    sources: [
+      { id: 'a', url: 'https://a.example.com/sub' },
+      { id: 'b', url: 'https://b.example.com/sub' },
+    ],
+  }));
+  const meta = (sourceId, fingerprint) => ({ sourceId, fingerprint });
+  const screened = [
+    { meta: meta('a', 'a1'), alive: true, delay_ms: 900 },
+    { meta: meta('a', 'a2'), alive: true, delay_ms: 100 },
+    { meta: meta('b', 'b1'), alive: true, delay_ms: 500 },
+    { meta: meta('b', 'b2'), alive: false, delay_ms: null },
+    { meta: meta('a', 'a3'), alive: true, delay_ms: 700 },
+  ];
+  const pool = fillFreePool(screened, config);
+  assert.equal(pool.length, 4);
+  assert.deepEqual(pool.map((entry) => entry.meta.fingerprint), ['a2', 'b1', 'a3', 'a1']);
+});
+
+test('Free pool collection survives a failing source', async () => {
+  const config = normalizeFreePoolConfig(baseConfig({
+    sources: [
+      { id: 'ok', url: 'https://ok.example.com/sub' },
+      { id: 'bad', url: 'https://bad.example.com/sub' },
+    ],
+  }));
+  const fetchImpl = async (url) => {
+    if (url.includes('bad')) throw new Error('HTTP 404');
+    return JSON.stringify(clashSource('ok', ['n1']));
+  };
+  const { candidates, errors } = await collectFreePoolCandidates(config, { fetchImpl });
+  assert.equal(candidates.length, 1);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].source, 'bad');
+});
+
+test('Free pool purity scoring rejects datacenter, proxy and Tor evidence', () => {
+  const datacenter = scoreFreePurity({
+    isp: 'GoCodeIT',
+    as: 'AS835 GoCodeIT',
+    datacenterMarker: 'as835',
+    reverse: '23-246-184-30.ewr.static.as835.net',
+  });
+  assert.equal(datacenter.score, 0);
+  assert.ok(datacenter.reasons.includes('asn:as835'));
+
+  const tor = scoreFreePurity({ tor: true });
+  assert.equal(tor.score, 0);
+  assert.ok(tor.reasons.includes('tor'));
+
+  const clean = scoreFreePurity({ isp: 'Comcast', as: 'AS7922 Comcast' });
+  assert.equal(clean.score, 100);
+  assert.deepEqual(clean.reasons, []);
+});
+
+test('Free pool selection drops excluded nodes, prefers purity and deduplicates egress IPs', () => {
+  const probes = [
+    {
+      ok: true,
+      egress_ip: '198.51.100.1',
+      latency_ms: 100,
+      connectivity_score: 100,
+      purity: { score: 100, reasons: [], country_code: 'US' },
+    },
+    {
+      ok: true,
+      egress_ip: '198.51.100.2',
+      latency_ms: 50,
+      connectivity_score: 100,
+      purity: { score: 100, reasons: [], country_code: 'JP' },
+    },
+    {
+      ok: true,
+      egress_ip: '198.51.100.3',
+      latency_ms: 10,
+      connectivity_score: 100,
+      purity: { score: 0, reasons: ['asn:as835'], country_code: 'US' },
+    },
+    {
+      ok: true,
+      egress_ip: '198.51.100.4',
+      latency_ms: 10,
+      connectivity_score: 100,
+      purity: { score: 0, reasons: ['tor'], country_code: 'DE' },
+    },
+    {
+      ok: true,
+      egress_ip: '198.51.100.1',
+      latency_ms: 5,
+      connectivity_score: 100,
+      purity: { score: 100, reasons: [], country_code: 'US' },
+    },
+    { ok: false, egress_ip: null, latency_ms: 900, purity: null },
+  ];
+
+  const selected = selectFreePoolPublishable(probes, 10, { excludeReasons: ['tor'] });
+  const ips = selected.map((probe) => probe.egress_ip);
+  // A datacenter ASN marker is conclusive.
+  assert.ok(!ips.includes('198.51.100.3'));
+  // Tor is rejected on principle.
+  assert.ok(!ips.includes('198.51.100.4'));
+  // The default keeps one node per egress IP.
+  assert.equal(new Set(ips).size, ips.length);
+  assert.equal(ips[0], '198.51.100.1');
+  assert.equal(ips[1], '198.51.100.2');
+});
+
+test('Free pool selection covers distinct egress IPs first, then fills up', () => {
+  const probes = [];
+  for (let index = 0; index < 5; index += 1) {
+    probes.push({ ok: true, egress_ip: '198.51.100.1', latency_ms: index, connectivity_score: 100, purity: { score: 90, reasons: [], country_code: 'US' } });
+    probes.push({ ok: true, egress_ip: '198.51.100.2', latency_ms: index, connectivity_score: 100, purity: { score: 90, reasons: [], country_code: 'JP' } });
+  }
+  const selected = selectFreePoolPublishable(probes, 10, { maxPerEgress: 2 });
+  assert.equal(selected.length, 4);
+  const ips = selected.map((probe) => probe.egress_ip);
+  // Both exits are represented before any exit is duplicated.
+  assert.equal(new Set(ips).size, 2);
+  assert.equal(ips.filter((ip) => ip === '198.51.100.1').length, 2);
+  assert.equal(ips.filter((ip) => ip === '198.51.100.2').length, 2);
+});
+
+test('Free pool per-egress cap is read from the normalized config', () => {
+  const config = normalizeFreePoolConfig(baseConfig({
+    publish_size: 50,
+    pool_size: 50,
+    max_per_egress: 4,
+    sources: [{ id: 'a', url: 'https://a.example.com/sub' }],
+  }));
+  assert.equal(config.maxPerEgress, 4);
+
+  const probes = [];
+  for (let index = 0; index < 10; index += 1) {
+    probes.push({
+      ok: true,
+      egress_ip: '198.51.100.1',
+      latency_ms: index,
+      connectivity_score: 100,
+      purity: { score: 90, reasons: [], country_code: 'US' },
+    });
+  }
+  const selected = selectFreePoolPublishable(probes, 50, config);
+  assert.equal(selected.length, 4);
+});
+
+test('Free pool selection keeps datacenter-hosted nodes but ranks them lower', () => {
+  const probes = [
+    { ok: true, egress_ip: '198.51.100.1', latency_ms: 10, connectivity_score: 100, purity: { score: 90, reasons: [], country_code: 'US' } },
+    { ok: true, egress_ip: '198.51.100.2', latency_ms: 10, connectivity_score: 100, purity: { score: 50, reasons: ['hosting'], country_code: 'DE' } },
+  ];
+  const selected = selectFreePoolPublishable(probes, 10, { excludeReasons: ['tor'] });
+  assert.equal(selected.length, 2);
+  assert.equal(selected[0].egress_ip, '198.51.100.1');
+});
+
+test('Free pool selection honours the publish limit', () => {
+  const probes = Array.from({ length: 20 }, (_, index) => ({
+    ok: true,
+    egress_ip: `203.0.113.${index + 1}`,
+    latency_ms: 100 + index,
+    connectivity_score: 100,
+    purity: { score: 100 - index, reasons: [], country_code: 'US' },
+  }));
+  assert.equal(selectFreePoolPublishable(probes, 10, {}).length, 10);
+});
+
+test('Free pool config builds an isolated Clash profile with valid structure', () => {
+  const selected = [
+    {
+      ok: true,
+      egress_ip: '198.51.100.10',
+      latency_ms: 120,
+      purity: { score: 90, reasons: [], country_code: 'US' },
+      meta: {
+        sourceName: '[FREE-1] node',
+        proxyDict: {
+          name: '[FREE-1] node',
+          type: 'trojan',
+          server: 'us.example.com',
+          port: 443,
+          password: 'pw',
+        },
+      },
+    },
+    {
+      ok: true,
+      egress_ip: '198.51.100.20',
+      latency_ms: 220,
+      purity: { score: 80, reasons: [], country_code: 'JP' },
+      meta: {
+        sourceName: '[FREE-2] node',
+        proxyDict: {
+          name: '[FREE-2] node',
+          type: 'vmess',
+          server: 'jp.example.com',
+          port: 443,
+          uuid: '11111111-2222-3333-4444-555555555555',
+          alterId: 0,
+          cipher: 'auto',
+        },
+      },
+    },
+  ];
+
+  const config = buildFreePoolConfig(selected);
+  assert.equal(config.proxies.length, 2);
+  assert.equal(ConfigValidator.validateStructure(config).length, 0);
+
+  const groupNames = config['proxy-groups'].map((group) => group.name);
+  assert.ok(groupNames.includes('免费节点选择'));
+  assert.ok(groupNames.includes('免费节点-自动选择'));
+  assert.ok(groupNames.includes('免费节点-故障转移'));
+  assert.ok(groupNames.some((name) => name.includes('美国')));
+  assert.ok(groupNames.some((name) => name.includes('日本')));
+  assert.ok(!groupNames.some((name) => name.includes('家宽')));
+
+  const relay = config['proxy-groups'].find((group) => group.name === '免费节点-中转');
+  assert.ok(relay);
+  assert.ok(!relay.proxies.includes('DIRECT'));
+
+  const matchRule = config.rules.find((rule) => rule.startsWith('MATCH,'));
+  assert.equal(matchRule, 'MATCH,免费节点选择');
+});
+
+test('Free pool summary reports pool, publish and region counts', () => {
+  const config = normalizeFreePoolConfig(baseConfig({
+    sources: [{ id: 'a', url: 'https://a.example.com/sub' }],
+  }));
+  const candidates = [{ fingerprint: 'x' }, { fingerprint: 'y' }];
+  const probes = [
+    { ok: true, egress_ip: '198.51.100.1', purity: { score: 90, country_code: 'US' } },
+    { ok: false, egress_ip: null },
+  ];
+  const selected = [probes[0]];
+  const summary = summarizeFreePool(config, candidates, probes, selected);
+  assert.equal(summary.pool_size, 2);
+  assert.equal(summary.pool_target, 500);
+  assert.equal(summary.passed, 1);
+  assert.equal(summary.published, 1);
+  assert.equal(summary.publish_target, 100);
+  assert.deepEqual(summary.regions, ['US']);
+  assert.equal(summary.region_count, 1);
+});
+
+test('Free pool country labels fall back to the raw code', () => {
+  assert.equal(countryLabel('US'), '美国');
+  assert.equal(countryLabel('jp'), '日本');
+  assert.equal(countryLabel('ZZ'), 'ZZ');
+  assert.equal(countryLabel(''), '未知地区');
+});
+
+test('Free pool shared-egress penalty is logarithmic and capped', () => {
+  assert.equal(sharedEgressPenalty(1), 0);
+  assert.ok(sharedEgressPenalty(2) > 0);
+  assert.ok(sharedEgressPenalty(32) > sharedEgressPenalty(4));
+  assert.equal(sharedEgressPenalty(10000), 30);
+});

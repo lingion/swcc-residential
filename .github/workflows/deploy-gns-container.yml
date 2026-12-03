@@ -120,6 +120,20 @@ jobs:
           SINGBOX_BIN="$GITHUB_WORKSPACE/server/bin/sing-box" \
           node scripts/generate-once.mjs || { echo "::error::Subscription generation failed"; exit 1; }
 
+      - name: Generate free-node subscription
+        working-directory: server
+        env:
+          GNS_FREE_POOL_JSON: ${{ secrets.GNS_FREE_POOL_JSON }}
+        run: |
+          set -euo pipefail
+          RESIDENTIAL_OPENASN_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/openasn.mmdb" \
+          RESIDENTIAL_ANONYMOUS_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/open-anonymous-ip-plus.mmdb" \
+          RESIDENTIAL_MERGED_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/Merged-IP.mmdb" \
+          MIHOMO_BIN="$GITHUB_WORKSPACE/server/bin/mihomo" \
+          node scripts/generate-free-once.mjs || {
+            echo "::warning::Free node pool generation failed; the residential subscription is unaffected"
+          }
+
       - name: Deploy edge Worker
         working-directory: server
         env:
@@ -138,6 +152,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           GNS_TOKEN: ${{ secrets.GNS_TOKEN }}
           GNS_ADMIN_TOKEN: ${{ secrets.GNS_ADMIN_TOKEN }}
+          GNS_FREE_TOKEN: ${{ secrets.GNS_FREE_TOKEN }}
         run: |
           set -euo pipefail
           put_secret() {
@@ -156,3 +171,4 @@ jobs:
           }
           put_secret GNS_TOKEN "$GNS_TOKEN"
           put_secret GNS_ADMIN_TOKEN "$GNS_ADMIN_TOKEN"
+          put_secret GNS_FREE_TOKEN "$GNS_FREE_TOKEN"

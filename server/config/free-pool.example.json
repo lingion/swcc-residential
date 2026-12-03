@@ -1,0 +1,66 @@
+{
+  "enabled": true,
+  "pool_size": 500,
+  "publish_size": 100,
+  "per_source_limit": 400,
+  "screen_limit": 2500,
+  "screen_deadline_ms": 420000,
+  "max_per_egress": 10,
+  "connectivity_min_targets": 2,
+  "probe_timeout_ms": 10000,
+  "delay_timeout_ms": 8000,
+  "concurrency": 8,
+  "attempts": 2,
+  "sources": [
+    {
+      "id": "fly-v2",
+      "name": "ts-sf/fly",
+      "url": "https://raw.githubusercontent.com/ts-sf/fly/main/v2"
+    },
+    {
+      "id": "eternity",
+      "name": "mahdibland/Eternity",
+      "url": "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/Eternity"
+    },
+    {
+      "id": "eternity-base",
+      "name": "mahdibland/EternityBase",
+      "url": "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/EternityBase"
+    },
+    {
+      "id": "eternity-air",
+      "name": "mahdibland/EternityAir",
+      "url": "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/EternityAir"
+    },
+    {
+      "id": "nomorewalls",
+      "name": "peasoft/NoMoreWalls",
+      "url": "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt"
+    },
+    {
+      "id": "freenode-clash",
+      "name": "ripaojiedian/freenode clash",
+      "url": "https://raw.githubusercontent.com/ripaojiedian/freenode/main/clash"
+    },
+    {
+      "id": "pawdroid",
+      "name": "Pawdroid/Free-servers",
+      "url": "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub"
+    },
+    {
+      "id": "freefq",
+      "name": "freefq/free",
+      "url": "https://raw.githubusercontent.com/freefq/free/master/v2"
+    },
+    {
+      "id": "ermaozi-v2ray",
+      "name": "ermaozi/get_subscribe v2ray",
+      "url": "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/v2ray.txt"
+    },
+    {
+      "id": "ermaozi-clash",
+      "name": "ermaozi/get_subscribe clash",
+      "url": "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/clash.yml"
+    }
+  ]
+}

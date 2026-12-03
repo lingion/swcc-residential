@@ -62,7 +62,10 @@ jobs:
             url="$1"
             output="$2"
             sha256="$3"
-            curl -fL --connect-timeout 20 --max-time 180 -o "$output" "$url"
+            curl -fL --connect-timeout 20 --max-time 180 \
+              -H 'Accept: application/octet-stream' \
+              -H 'X-GitHub-Api-Version: 2022-11-28' \
+              -o "$output" "$url"
             printf '%s  %s\n' "$sha256" "$output" | sha256sum -c -
           }
           fetch_checked \
@@ -70,9 +73,9 @@ jobs:
             data/ip-intel/openasn.mmdb \
             a815a171097dbd8053c2776a03bd6fafe9416426baf5c23d408ef099b63f1885
           fetch_checked \
-            'https://github.com/davidscarth/open-anonymous-ip/releases/download/latest/open-anonymous-ip-plus.mmdb' \
+            'https://api.github.com/repos/davidscarth/open-anonymous-ip/releases/assets/825681099' \
             data/ip-intel/open-anonymous-ip-plus.mmdb \
-            7bd66d1a8ae5e9e51a695738249ee321978d3cd45c4744cdf9ad09e37dbb3634
+            855aee7e574aa4cc57bbf2d676f7ab9b375ddb1e17ecbdb37db5f9b3202b819f
           fetch_checked \
             'https://github.com/NetworkCats/Merged-IP-Data/releases/download/2026.12.01/Merged-IP.mmdb' \
             data/ip-intel/Merged-IP.mmdb \

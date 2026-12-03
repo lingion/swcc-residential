@@ -204,3 +204,71 @@ test('A relay node name never collides with an existing proxy name', () => {
   assert.equal(new Set(names).size, names.length);
   assert.ok(names.every((name) => name.length <= 62));
 });
+
+test('The premium relay group never absorbs the free relay members', () => {
+  // The premium relay keeps its own strict pool. Free nodes are the generic
+  // first hop of the standard exits and must not leak into the premium path.
+  // The strict pool can be empty (every AI node failed the probe this run),
+  // and the fallback must still exclude the free members.
+  const built = buildRelayMembers(freeYamlConfig());
+  // Every AI tier fails, so the strict pool of the premium relay groups is
+  // empty and the premium relay falls back to the generic node set.
+  const base = GroupBuilder.buildFromProbedNodes([probedNode({
+    gemini_status: 'FAIL',
+    antigravity_tier: 'FAIL',
+    gemini_tier: 'FAIL',
+    google_tier: 'FAIL',
+    claude_tier: 'FAIL',
+    gpt_tier: 'FAIL',
+  })]);
+  const premiumConfig = normalizeResidentialConfig({
+    enabled: true,
+    relay_group: '中转-测速',
+    premium_relay_group: '中转-测速-高级',
+    premium_relay_groups: ['AntiGravity-严选自动'],
+    exits: [{
+      id: 'ur-us-01',
+      host: 'token.by-us.bringyour.com',
+      port: 7149,
+      tier: 'premium',
+      region: 'US',
+      scheme: 'https',
+    }],
+    premium_services: ['GPT'],
+    standard_services: [],
+  });
+
+  const output = applyMihomoResidential(base, {
+    residential: premiumConfig,
+    probes: [{ id: 'ur-us-01', ok: true, egress_ip: '23.246.184.30', latency_ms: 9000 }],
+    relayPool: {
+      mihomoProxies: built.mihomoProxies,
+      singBoxOutbounds: built.singBoxOutbounds,
+    },
+  });
+
+  const premiumRelay = output['proxy-groups'].find((group) => group.name === '中转-测速-高级');
+  assert.ok(premiumRelay, 'premium relay group must exist');
+  const leaked = premiumRelay.proxies.filter((name) => name.startsWith('中转-免费-'));
+  assert.equal(leaked.length, 0, 'the premium relay group must not contain free relay members');
+
+  const singBox = applySingBoxResidential(SingBoxBuilder.buildFromProbedNodes([probedNode({
+    gemini_status: 'FAIL',
+    antigravity_tier: 'FAIL',
+    gemini_tier: 'FAIL',
+    google_tier: 'FAIL',
+    claude_tier: 'FAIL',
+    gpt_tier: 'FAIL',
+  })]), {
+    residential: premiumConfig,
+    probes: [{ id: 'ur-us-01', ok: true, egress_ip: '23.246.184.30', latency_ms: 9000 }],
+    relayPool: {
+      mihomoProxies: built.mihomoProxies,
+      singBoxOutbounds: built.singBoxOutbounds,
+    },
+  });
+  const premiumOutbound = singBox.outbounds.find((outbound) => outbound.tag === '中转-测速-高级');
+  assert.ok(premiumOutbound, 'sing-box premium relay group must exist');
+  const leakedTags = premiumOutbound.outbounds.filter((tag) => tag.startsWith('中转-免费-'));
+  assert.equal(leakedTags.length, 0, 'the sing-box premium relay group must not contain free relay members');
+});

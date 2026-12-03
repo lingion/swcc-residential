@@ -34,18 +34,17 @@ const DEFAULT_PROBE_TARGETS = [
 ];
 const DELAY_TEST_URL = 'https://www.gstatic.com/generate_204';
 
-// Purity reasons that disqualify a node from publication. These match the
-// residential screening rules: a datacenter ASN, a public proxy listing, a
-// VPN, a Tor exit, a CDN range or an explicitly tagged residential proxy is
-// never published, no matter how good its latency looks.
+// Purity reasons that disqualify a node from publication outright.
+//
+// A free public node is datacenter-hosted by nature, so "hosting" or a
+// datacenter ASN is a ranking signal, not a rejection reason. Tor exit nodes
+// and tagged residential proxies are rejected on principle: they are either
+// actively harmful to route traffic through or are paid shared proxies sold
+// under a free label.
 const DEFAULT_EXCLUDE_REASONS = [
-  'hosting',
-  'proxy',
-  'mobile',
-  'residential_proxy',
-  'vpn',
   'tor',
   'cdn_or_anycast',
+  'residential_proxy',
 ];
 
 // Free feeds decorate node names with subscription metadata ("remaining
@@ -99,6 +98,16 @@ export function countryLabel(countryCode) {
   const cc = String(countryCode || '').trim().toUpperCase();
   if (!cc || cc === 'XX') return '未知地区';
   return COUNTRY_DISPLAY[cc] || cc;
+}
+
+/**
+ * Free feeds publish many names for the same endpoint, so a shared exit is
+ * normal. The penalty is logarithmic: it separates "one extra alias" from
+ * "forty aliases of the same exit" without flattening every score to zero.
+ */
+export function sharedEgressPenalty(sharedExitCount) {
+  const count = Math.max(1, Number(sharedExitCount) || 1);
+  return Math.min(30, Math.round(Math.log2(count) * 6));
 }
 
 /**
@@ -158,6 +167,7 @@ export function normalizeFreePoolConfig(raw) {
   const attempts = Math.max(1, Math.min(5, Number(raw.attempts) || FREE_POOL_DEFAULTS.attempts));
   const screenLimit = Math.max(1, Math.floor(Number(raw.screen_limit) || FREE_POOL_DEFAULTS.screenLimit));
   const screenDeadlineMs = Math.max(30000, Number(raw.screen_deadline_ms) || FREE_POOL_DEFAULTS.screenDeadlineMs);
+  const maxPerEgress = Math.max(1, Math.min(10, Number(raw.max_per_egress) || 1));
   // Reasons that disqualify a node outright. The defaults mirror the
   // residential screening rules that are already proven in production:
   // datacenter ASN markers, proxy/VPN/Tor/CDN evidence and public proxy
@@ -197,6 +207,7 @@ export function normalizeFreePoolConfig(raw) {
     attempts,
     screenLimit,
     screenDeadlineMs,
+    maxPerEgress,
     excludeReasons,
     probeTargets,
   };
@@ -701,7 +712,8 @@ export async function probeFreePool(config, poolEntries, {
     const sharedExitCount = egressCounts.get(item.egress_ip) || 1;
     const { score: baseScore, reasons: baseReasons } = scorePurity(row);
     const reasons = [...baseReasons];
-    const score = Math.max(0, baseScore - Math.min(40, (sharedExitCount - 1) * 20));
+    const sharedPenalty = sharedEgressPenalty(sharedExitCount);
+    const score = Math.max(0, baseScore - sharedPenalty);
     if (sharedExitCount > 1) reasons.push(`shared_egress:${sharedExitCount}`);
     return {
       ...item,
@@ -736,6 +748,7 @@ export async function probeFreePool(config, poolEntries, {
  */
 export function selectFreePoolPublishable(probes, publishSize, config = {}) {
   const exclude = new Set(config.excludeReasons || DEFAULT_EXCLUDE_REASONS);
+  const maxPerEgress = Math.max(1, Number(config.max_per_egress) || 1);
   const passing = (probes || []).filter((probe) => probe?.ok && probe.egress_ip);
   const ranked = passing
     .filter((probe) => {
@@ -757,11 +770,12 @@ export function selectFreePoolPublishable(probes, publishSize, config = {}) {
       if (aConn !== bConn) return bConn - aConn;
       return (a.latency_ms || 0) - (b.latency_ms || 0);
     });
-  const seenEgress = new Set();
+  const egressCounts = new Map();
   const selected = [];
   for (const probe of ranked) {
-    if (seenEgress.has(probe.egress_ip)) continue;
-    seenEgress.add(probe.egress_ip);
+    const used = egressCounts.get(probe.egress_ip) || 0;
+    if (used >= maxPerEgress) continue;
+    egressCounts.set(probe.egress_ip, used + 1);
     selected.push(probe);
     if (selected.length >= Math.min(publishSize, config.effectivePublishSize || publishSize)) break;
   }

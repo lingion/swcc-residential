@@ -5,6 +5,7 @@
   "per_source_limit": 400,
   "screen_limit": 2500,
   "screen_deadline_ms": 420000,
+  "max_per_egress": 3,
   "connectivity_min_targets": 2,
   "probe_timeout_ms": 10000,
   "delay_timeout_ms": 8000,

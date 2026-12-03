@@ -11,6 +11,7 @@ import {
   normalizeFreePoolConfig,
   scoreFreePurity,
   selectFreePoolPublishable,
+  sharedEgressPenalty,
   summarizeFreePool,
 } from '../src/free_pool.mjs';
 
@@ -210,11 +211,38 @@ test('Free pool selection drops excluded nodes, prefers purity and deduplicates 
 
   const selected = selectFreePoolPublishable(probes, 10, { excludeReasons: ['tor'] });
   const ips = selected.map((probe) => probe.egress_ip);
+  // A datacenter ASN marker is conclusive.
   assert.ok(!ips.includes('198.51.100.3'));
+  // Tor is rejected on principle.
   assert.ok(!ips.includes('198.51.100.4'));
+  // The default keeps one node per egress IP.
   assert.equal(new Set(ips).size, ips.length);
   assert.equal(ips[0], '198.51.100.1');
   assert.equal(ips[1], '198.51.100.2');
+});
+
+test('Free pool selection can publish several nodes behind one egress IP', () => {
+  const probes = [
+    { ok: true, egress_ip: '198.51.100.1', latency_ms: 10, connectivity_score: 100, purity: { score: 90, reasons: [], country_code: 'US' } },
+    { ok: true, egress_ip: '198.51.100.1', latency_ms: 20, connectivity_score: 100, purity: { score: 90, reasons: [], country_code: 'US' } },
+    { ok: true, egress_ip: '198.51.100.1', latency_ms: 30, connectivity_score: 100, purity: { score: 90, reasons: [], country_code: 'US' } },
+    { ok: true, egress_ip: '198.51.100.2', latency_ms: 40, connectivity_score: 100, purity: { score: 80, reasons: [], country_code: 'JP' } },
+  ];
+  const selected = selectFreePoolPublishable(probes, 10, { max_per_egress: 2 });
+  assert.equal(selected.length, 3);
+  const ips = selected.map((probe) => probe.egress_ip);
+  assert.equal(ips.filter((ip) => ip === '198.51.100.1').length, 2);
+  assert.equal(ips.filter((ip) => ip === '198.51.100.2').length, 1);
+});
+
+test('Free pool selection keeps datacenter-hosted nodes but ranks them lower', () => {
+  const probes = [
+    { ok: true, egress_ip: '198.51.100.1', latency_ms: 10, connectivity_score: 100, purity: { score: 90, reasons: [], country_code: 'US' } },
+    { ok: true, egress_ip: '198.51.100.2', latency_ms: 10, connectivity_score: 100, purity: { score: 50, reasons: ['hosting'], country_code: 'DE' } },
+  ];
+  const selected = selectFreePoolPublishable(probes, 10, { excludeReasons: ['tor'] });
+  assert.equal(selected.length, 2);
+  assert.equal(selected[0].egress_ip, '198.51.100.1');
 });
 
 test('Free pool selection honours the publish limit', () => {
@@ -311,4 +339,11 @@ test('Free pool country labels fall back to the raw code', () => {
   assert.equal(countryLabel('jp'), '日本');
   assert.equal(countryLabel('ZZ'), 'ZZ');
   assert.equal(countryLabel(''), '未知地区');
+});
+
+test('Free pool shared-egress penalty is logarithmic and capped', () => {
+  assert.equal(sharedEgressPenalty(1), 0);
+  assert.ok(sharedEgressPenalty(2) > 0);
+  assert.ok(sharedEgressPenalty(32) > sharedEgressPenalty(4));
+  assert.equal(sharedEgressPenalty(10000), 30);
 });

@@ -121,18 +121,20 @@ if (!freePool) {
   }
 }
 
-// Only a successful run replaces the published artifact. A failed run keeps
-// the last known good free subscription in place instead of publishing an
-// empty profile.
+// The artifact is always written so the Worker bundle never imports a missing
+// module. Only a successful run carries a real profile; a failed run
+// publishes an empty subscription instead of a stale one.
 if (freeStatus.ok) {
   fs.writeFileSync(path.join(dataDir, 'generated-free.yaml'), freeYaml, 'utf8');
   fs.writeFileSync(path.join(dataDir, 'generated-free-status.json'), JSON.stringify(freeStatus, null, 2), 'utf8');
-  const generatedFreeModule = 'export const generatedFreeYaml = ' + JSON.stringify(freeYaml) + ';\n'
-    + 'export const generatedFreeStatus = ' + JSON.stringify(freeStatus, null, 2) + ';\n';
-  fs.writeFileSync(path.join(edgeDir, 'generated-free.mjs'), generatedFreeModule, 'utf8');
   console.log(JSON.stringify({ free_pool: { ok: true, published: freeStatus.published } }));
 } else {
   console.log(JSON.stringify({ free_pool: { ok: false, error: freeStatus.error } }));
   console.error(`::error::Free node pool generation failed: ${failure?.message || 'unknown error'}`);
-  process.exit(1);
 }
+
+const generatedFreeModule = 'export const generatedFreeYaml = ' + JSON.stringify(freeYaml) + ';\n'
+  + 'export const generatedFreeStatus = ' + JSON.stringify(freeStatus, null, 2) + ';\n';
+fs.writeFileSync(path.join(edgeDir, 'generated-free.mjs'), generatedFreeModule, 'utf8');
+
+if (failure) process.exit(1);

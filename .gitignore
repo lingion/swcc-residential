@@ -11,6 +11,7 @@ server/data/
 server/bin/mihomo
 server/bin/*.gz
 server/edge-worker/generated.mjs
+server/edge-worker/generated-free.mjs
 *.sqlite
 *.sqlite3
 *.log

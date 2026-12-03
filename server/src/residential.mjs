@@ -566,7 +566,7 @@ function relayOutbounds(config, normalized, premium) {
   ));
 }
 
-export function applyMihomoResidential(config, { residential, probes = null } = {}) {
+export function applyMihomoResidential(config, { residential, probes = null, relayPool = null } = {}) {
   const normalized = residential?.enabled ? residential : normalizeResidentialConfig(residential);
   if (!normalized) return config;
 
@@ -577,8 +577,25 @@ export function applyMihomoResidential(config, { residential, probes = null } = 
   const existingProxyNames = new Set(output.proxies.map((proxy) => proxy.name));
   const groupNames = new Set(output['proxy-groups'].map((group) => group.name));
 
+  // The relay group is the first hop of every home exit. When a relay pool
+  // is supplied it replaces the legacy airport members: the free nodes are
+  // injected into `proxies` first, so the group snapshot below picks them up
+  // instead of the airport feed.
+  const relayPoolProxies = Array.isArray(relayPool?.mihomoProxies) ? relayPool.mihomoProxies : [];
+  if (relayPoolProxies.length > 0) {
+    for (const proxy of relayPoolProxies) {
+      if (existingProxyNames.has(proxy.name)) continue;
+      existingProxyNames.add(proxy.name);
+      output.proxies.push(structuredClone(proxy));
+    }
+  }
+
   if (!groupNames.has(normalized.relayGroup)) {
-    const relayMembers = output.proxies.map((proxy) => proxy.name);
+    const relayMembers = relayPoolProxies.length > 0
+      ? relayPoolProxies
+        .map((proxy) => proxy.name)
+        .filter((name) => existingProxyNames.has(name))
+      : output.proxies.map((proxy) => proxy.name);
     const relayGroup = {
       name: normalized.relayGroup,
       type: 'url-test',
@@ -698,7 +715,7 @@ export function applyMihomoResidential(config, { residential, probes = null } = 
   return output;
 }
 
-export function applySingBoxResidential(config, { residential, probes = null } = {}) {
+export function applySingBoxResidential(config, { residential, probes = null, relayPool = null } = {}) {
   const normalized = residential?.enabled ? residential : normalizeResidentialConfig(residential);
   if (!normalized) return config;
 
@@ -711,10 +728,25 @@ export function applySingBoxResidential(config, { residential, probes = null } =
     .filter((outbound) => outbound.type === 'selector' || outbound.type === 'urltest')
     .map((outbound) => outbound.tag));
 
+  // Same rule as the mihomo path: the relay pool replaces the legacy airport
+  // members of the first-hop group.
+  const relayPoolOutbounds = Array.isArray(relayPool?.singBoxOutbounds) ? relayPool.singBoxOutbounds : [];
+  if (relayPoolOutbounds.length > 0) {
+    for (const outbound of relayPoolOutbounds) {
+      if (tags.has(outbound.tag)) continue;
+      tags.add(outbound.tag);
+      output.outbounds.push(structuredClone(outbound));
+    }
+  }
+
   if (!groups.has(normalized.relayGroup)) {
-    const relayMembers = output.outbounds
-      .filter((outbound) => !['selector', 'urltest', 'direct', 'block', 'dns'].includes(outbound.type))
-      .map((outbound) => outbound.tag);
+    const relayMembers = relayPoolOutbounds.length > 0
+      ? relayPoolOutbounds
+        .map((outbound) => outbound.tag)
+        .filter((tag) => tags.has(tag))
+      : output.outbounds
+        .filter((outbound) => !['selector', 'urltest', 'direct', 'block', 'dns'].includes(outbound.type))
+        .map((outbound) => outbound.tag);
     if (relayMembers.length === 0) return output;
     const relayGroup = {
       type: 'urltest',

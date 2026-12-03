@@ -27,6 +27,7 @@ export class Orchestrator {
     settings,
     residential = null,
     residentialProber = probeResidentialExits,
+    relayPool = null,
   }) {
     this.fetcher = fetcher;
     this.probeRunner = probeRunner;
@@ -37,6 +38,7 @@ export class Orchestrator {
     this.settings = settings;
     this.residential = residential;
     this.residentialProber = residentialProber;
+    this.relayPool = relayPool;
     this.inflight = null;
     this.lastRunStatus = {
       state: 'idle',
@@ -113,7 +115,11 @@ export class Orchestrator {
       });
       const legacyProxyCount = config.proxies.length;
       if (this.residential) {
-        config = applyMihomoResidential(config, { residential: this.residential, probes: residentialProbes });
+        config = applyMihomoResidential(config, {
+          residential: this.residential,
+          probes: residentialProbes,
+          relayPool: this.relayPool,
+        });
       }
 
       const structErrors = ConfigValidator.validateStructure(config);
@@ -141,7 +147,11 @@ export class Orchestrator {
         adBlacklist: this.settings.ads?.blacklist || [],
       });
       if (this.residential) {
-        singBoxConfig = applySingBoxResidential(singBoxConfig, { residential: this.residential, probes: residentialProbes });
+        singBoxConfig = applySingBoxResidential(singBoxConfig, {
+          residential: this.residential,
+          probes: residentialProbes,
+          relayPool: this.relayPool,
+        });
       }
       const sbStructErrors = ConfigValidator.validateSingBoxStructure(singBoxConfig);
       if (sbStructErrors.length > 0) {

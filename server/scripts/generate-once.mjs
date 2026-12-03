@@ -8,6 +8,7 @@ import { IpIntelligence, openOfflineIpIntel } from '../src/ip_intel.mjs';
 import { ProbeRunner } from '../src/probe_runner.mjs';
 import { Orchestrator } from '../src/orchestrator.mjs';
 import { loadResidentialConfig, probeResidentialExits } from '../src/residential.mjs';
+import { loadRelayPool } from '../src/relay_pool.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -64,6 +65,18 @@ const intel = residential ? await openOfflineIpIntel({
   anonymousPath: process.env.RESIDENTIAL_ANONYMOUS_MMDB,
   mergedPath: process.env.RESIDENTIAL_MERGED_MMDB,
 }) : null;
+// The free-node pool is generated before this step and published as its own
+// subscription. The same screened nodes also back the first-hop relay group
+// of the residential exits.
+const relayPool = loadRelayPool(path.join(dataDir, 'generated-free.yaml'));
+console.log(JSON.stringify({
+  relay_pool: {
+    available: relayPool.available,
+    candidates: relayPool.total,
+    members: relayPool.mihomoProxies.length,
+    singbox_members: relayPool.singBoxOutbounds.length,
+  },
+}));
 const orchestrator = new Orchestrator({
   fetcher,
   probeRunner,
@@ -74,6 +87,7 @@ const orchestrator = new Orchestrator({
   settings,
   residential,
   residentialProber: residential ? (config) => probeResidentialExits(config, { intel }) : undefined,
+  relayPool,
 });
 const result = await orchestrator.generateSubscription({ forceRefresh: true, forceReprobe: true });
 await intel?.close();

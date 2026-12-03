@@ -94,6 +94,21 @@ jobs:
         working-directory: server
         run: ./tools/fetch-singbox-linux.sh
 
+      # The free pool must be generated first: the residential relay group
+      # (the first hop of every home exit) is backed by the same screened and
+      # ranked free nodes, and it reads data/generated-free.yaml.
+      - name: Generate free-node subscription
+        working-directory: server
+        env:
+          GNS_FREE_POOL_JSON: ${{ secrets.GNS_FREE_POOL_JSON }}
+        run: |
+          set -euo pipefail
+          RESIDENTIAL_OPENASN_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/openasn.mmdb" \
+          RESIDENTIAL_ANONYMOUS_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/open-anonymous-ip-plus.mmdb" \
+          RESIDENTIAL_MERGED_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/Merged-IP.mmdb" \
+          MIHOMO_BIN="$GITHUB_WORKSPACE/server/bin/mihomo" \
+          node scripts/generate-free-once.mjs
+
       - name: Generate probed edge artifacts
         working-directory: server
         env:
@@ -107,33 +122,13 @@ jobs:
         run: |
           set -euo pipefail
           : "${GNS_EXTERNAL_URL:?Missing GNS_EXTERNAL_URL}"
-          mkdir -p bin
-          curl -fL --connect-timeout 20 --max-time 180 \
-            -o bin/mihomo-linux-amd64-v1-v1.19.34.gz \
-            https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-linux-amd64-v1-v1.19.34.gz
-          echo '0c07340a01408d033dda4088ea2a4c1e4d82aeed7b2f84f7c046e93b6ff3290c  bin/mihomo-linux-amd64-v1-v1.19.34.gz' | sha256sum -c -
-          gzip -dc bin/mihomo-linux-amd64-v1-v1.19.34.gz > bin/mihomo
-          chmod +x bin/mihomo
           RESIDENTIAL_OPENASN_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/openasn.mmdb" \
           RESIDENTIAL_ANONYMOUS_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/open-anonymous-ip-plus.mmdb" \
           RESIDENTIAL_MERGED_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/Merged-IP.mmdb" \
           MIHOMO_BIN="$GITHUB_WORKSPACE/server/bin/mihomo" \
           SINGBOX_BIN="$GITHUB_WORKSPACE/server/bin/sing-box" \
-          node scripts/generate-once.mjs || { echo "::error::Subscription generation failed"; exit 1; }
-
-      - name: Generate free-node subscription
-        working-directory: server
-        env:
-          GNS_FREE_POOL_JSON: ${{ secrets.GNS_FREE_POOL_JSON }}
-        run: |
-          set -euo pipefail
-          RESIDENTIAL_OPENASN_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/openasn.mmdb" \
-          RESIDENTIAL_ANONYMOUS_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/open-anonymous-ip-plus.mmdb" \
-          RESIDENTIAL_MERGED_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/Merged-IP.mmdb" \
-          MIHOMO_BIN="$GITHUB_WORKSPACE/server/bin/mihomo" \
-          node scripts/generate-free-once.mjs || {
-            echo "::warning::Free node pool generation failed; the residential subscription is unaffected"
-          }
+          node scripts/generate-once.mjs
+          node scripts/verify-artifacts.mjs
 
       - name: Deploy edge Worker
         working-directory: server
@@ -141,10 +136,8 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          npx --yes wrangler@latest deploy --config wrangler.private.json --triggers "*/30 * * * *" > /dev/null 2>&1 || {
-            echo "::error::Worker deployment failed"
-            exit 1
-          }
+          set -euo pipefail
+          npx --yes wrangler@latest deploy --config wrangler.private.json --triggers "*/30 * * * *"
 
       - name: Configure runtime secrets
         working-directory: server

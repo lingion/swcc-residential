@@ -534,7 +534,7 @@ function buildHttpOutboundFields(exit) {
   return fields;
 }
 
-function relayMembers(config, normalized, premium) {
+function relayMembers(config, normalized, premium, excludeNames = null) {
   const proxyNames = new Set(config.proxies.map((proxy) => proxy.name));
   if (premium && normalized.premiumRelayGroups.length > 0) {
     const pool = new Set();
@@ -546,10 +546,11 @@ function relayMembers(config, normalized, premium) {
     }
     if (pool.size > 0) return [...pool];
   }
-  return [...proxyNames];
+  const excluded = excludeNames instanceof Set ? excludeNames : null;
+  return [...proxyNames].filter((name) => !excluded || !excluded.has(name));
 }
 
-function relayOutbounds(config, normalized, premium) {
+function relayOutbounds(config, normalized, premium, excludeTags = null) {
   const tags = new Set(config.outbounds.map((outbound) => outbound.tag));
   if (premium && normalized.premiumRelayGroups.length > 0) {
     const pool = new Set();
@@ -561,12 +562,13 @@ function relayOutbounds(config, normalized, premium) {
     }
     if (pool.size > 0) return [...pool];
   }
+  const excluded = excludeTags instanceof Set ? excludeTags : null;
   return [...tags].filter((tag) => !['selector', 'urltest', 'direct', 'block', 'dns'].includes(
     config.outbounds.find((o) => o.tag === tag)?.type || ''
-  ));
+  )).filter((tag) => !excluded || !excluded.has(tag));
 }
 
-export function applyMihomoResidential(config, { residential, probes = null } = {}) {
+export function applyMihomoResidential(config, { residential, probes = null, relayPool = null } = {}) {
   const normalized = residential?.enabled ? residential : normalizeResidentialConfig(residential);
   if (!normalized) return config;
 
@@ -577,8 +579,25 @@ export function applyMihomoResidential(config, { residential, probes = null } = 
   const existingProxyNames = new Set(output.proxies.map((proxy) => proxy.name));
   const groupNames = new Set(output['proxy-groups'].map((group) => group.name));
 
+  // The relay group is the first hop of every home exit. When a relay pool
+  // is supplied it replaces the legacy airport members: the free nodes are
+  // injected into `proxies` first, so the group snapshot below picks them up
+  // instead of the airport feed.
+  const relayPoolProxies = Array.isArray(relayPool?.mihomoProxies) ? relayPool.mihomoProxies : [];
+  if (relayPoolProxies.length > 0) {
+    for (const proxy of relayPoolProxies) {
+      if (existingProxyNames.has(proxy.name)) continue;
+      existingProxyNames.add(proxy.name);
+      output.proxies.push(structuredClone(proxy));
+    }
+  }
+
   if (!groupNames.has(normalized.relayGroup)) {
-    const relayMembers = output.proxies.map((proxy) => proxy.name);
+    const relayMembers = relayPoolProxies.length > 0
+      ? relayPoolProxies
+        .map((proxy) => proxy.name)
+        .filter((name) => existingProxyNames.has(name))
+      : output.proxies.map((proxy) => proxy.name);
     const relayGroup = {
       name: normalized.relayGroup,
       type: 'url-test',
@@ -593,7 +612,14 @@ export function applyMihomoResidential(config, { residential, probes = null } = 
     groupNames.add(relayGroup.name);
   }
 
-  const premiumMembers = normalized.premiumRelayGroups.length > 0 ? relayMembers(output, normalized, true) : [];
+  // The premium relay keeps its own strict pool. It must never absorb the
+  // free relay members: those are the generic first hop of the standard
+  // exits, and mixing them into the premium path would downgrade the
+  // dedicated provider chain.
+  const freeRelayNames = new Set(relayPoolProxies.map((proxy) => proxy.name));
+  const premiumMembers = normalized.premiumRelayGroups.length > 0
+    ? relayMembers(output, normalized, true, freeRelayNames)
+    : [];
   if (normalized.premiumRelayGroups.length > 0
       && normalized.premiumRelayGroup !== normalized.relayGroup
       && !groupNames.has(normalized.premiumRelayGroup)
@@ -698,7 +724,7 @@ export function applyMihomoResidential(config, { residential, probes = null } = 
   return output;
 }
 
-export function applySingBoxResidential(config, { residential, probes = null } = {}) {
+export function applySingBoxResidential(config, { residential, probes = null, relayPool = null } = {}) {
   const normalized = residential?.enabled ? residential : normalizeResidentialConfig(residential);
   if (!normalized) return config;
 
@@ -711,10 +737,25 @@ export function applySingBoxResidential(config, { residential, probes = null } =
     .filter((outbound) => outbound.type === 'selector' || outbound.type === 'urltest')
     .map((outbound) => outbound.tag));
 
+  // Same rule as the mihomo path: the relay pool replaces the legacy airport
+  // members of the first-hop group.
+  const relayPoolOutbounds = Array.isArray(relayPool?.singBoxOutbounds) ? relayPool.singBoxOutbounds : [];
+  if (relayPoolOutbounds.length > 0) {
+    for (const outbound of relayPoolOutbounds) {
+      if (tags.has(outbound.tag)) continue;
+      tags.add(outbound.tag);
+      output.outbounds.push(structuredClone(outbound));
+    }
+  }
+
   if (!groups.has(normalized.relayGroup)) {
-    const relayMembers = output.outbounds
-      .filter((outbound) => !['selector', 'urltest', 'direct', 'block', 'dns'].includes(outbound.type))
-      .map((outbound) => outbound.tag);
+    const relayMembers = relayPoolOutbounds.length > 0
+      ? relayPoolOutbounds
+        .map((outbound) => outbound.tag)
+        .filter((tag) => tags.has(tag))
+      : output.outbounds
+        .filter((outbound) => !['selector', 'urltest', 'direct', 'block', 'dns'].includes(outbound.type))
+        .map((outbound) => outbound.tag);
     if (relayMembers.length === 0) return output;
     const relayGroup = {
       type: 'urltest',
@@ -730,7 +771,10 @@ export function applySingBoxResidential(config, { residential, probes = null } =
     groups.add(relayGroup.tag);
   }
 
-  const premiumMembers = normalized.premiumRelayGroups.length > 0 ? relayOutbounds(output, normalized, true) : [];
+  const freeRelayTags = new Set(relayPoolOutbounds.map((outbound) => outbound.tag));
+  const premiumMembers = normalized.premiumRelayGroups.length > 0
+    ? relayOutbounds(output, normalized, true, freeRelayTags)
+    : [];
   if (normalized.premiumRelayGroups.length > 0
       && normalized.premiumRelayGroup !== normalized.relayGroup
       && !groups.has(normalized.premiumRelayGroup)

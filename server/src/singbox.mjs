@@ -28,6 +28,10 @@ const URLTEST_IDLE_TIMEOUT = '5m';
 const SRS_HOST = 'cdn.jsdelivr.net';
 const SRS_BASE = ['https', '://', SRS_HOST, '/gh/MetaCubeX/meta-rules-dat@sing/geo'].join('');
 
+// The only XTLS flow sing-box implements. Anything else makes the kernel
+// abort the whole configuration with "unsupported flow".
+const SINGBOX_VLESS_FLOWS = new Set(['xtls-rprx-vision']);
+
 function sanitizeName(name) {
   return String(name || '')
     .replace(/[:{}\[\],&*#?|<>!=%@`"'\\]/g, '')
@@ -92,7 +96,12 @@ export function toSingBoxOutbound(rawNode, tag) {
       server_port: serverPort,
       uuid: rawNode.uuid || '',
     };
-    if (rawNode.flow) out.flow = rawNode.flow;
+    // sing-box only implements the plain XTLS vision flow. Xray also ships
+    // `xtls-rprx-vision-udp443`, a Reality variant sing-box rejects with
+    // "unsupported flow", which would fail the whole subscription build.
+    // Dropping the field keeps the node usable, just without the vision
+    // optimization.
+    if (rawNode.flow && SINGBOX_VLESS_FLOWS.has(rawNode.flow)) out.flow = rawNode.flow;
     if (rawNode.tls || rawNode['reality-opts']) {
       const tls = {
         enabled: true,

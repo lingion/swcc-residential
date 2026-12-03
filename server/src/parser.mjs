@@ -24,9 +24,25 @@ export class Parser {
           if (Array.isArray(data)) {
             return data.filter((p) => p && typeof p === 'object');
           }
+          if (Array.isArray(data.servers)) {
+            return data.servers.filter((p) => p && typeof p === 'object');
+          }
         }
       } catch {
         // Fallback to Base64 / plain URI parsing
+      }
+    }
+
+    // 1b. JSON payloads (some public feeds serve JSON instead of YAML)
+    if (text.startsWith('{') || text.startsWith('[')) {
+      try {
+        const data = JSON.parse(text);
+        const list = Array.isArray(data) ? data : (data?.proxies || data?.servers || []);
+        if (Array.isArray(list)) {
+          return list.filter((p) => p && typeof p === 'object');
+        }
+      } catch {
+        // Not JSON; fall through to the other formats.
       }
     }
 

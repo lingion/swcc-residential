@@ -1,4 +1,5 @@
 import { generatedYaml, generatedSingBox, generatedStatus, generatedNodes } from './generated.mjs';
+import { generatedFreeYaml, generatedFreeStatus } from './generated-free.mjs';
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body, null, 2), {
@@ -43,6 +44,24 @@ function singboxResponse(body) {
       'x-gns-cached': 'false',
       'x-gns-stale': 'false',
       'x-gns-generated-at': String(generatedStatus.generated_at || ''),
+    },
+  });
+}
+
+function freeYamlResponse(body) {
+  return new Response(body, {
+    status: 200,
+    headers: {
+      'content-type': 'text/yaml; charset=utf-8',
+      'content-disposition': 'attachment; filename="GNS-Free-Nodes.yaml"',
+      'access-control-allow-origin': '*',
+      'cache-control': 'private, no-store',
+      'profile-update-interval': '12',
+      'subscription-userinfo': 'upload=0; download=0; total=1073741824000; expire=1893456000',
+      'x-gns-origin': 'github-actions-cloud-probe',
+      'x-gns-cached': 'false',
+      'x-gns-stale': 'false',
+      'x-gns-generated-at': String(generatedFreeStatus.generated_at || ''),
     },
   });
 }
@@ -103,6 +122,16 @@ export default {
       const token = path.slice('/status/'.length);
       if (!token || token !== env.GNS_TOKEN) return json({ error: 'Forbidden' }, 403);
       return json(generatedStatus);
+    }
+    if (path.startsWith('/free/')) {
+      const token = path.slice('/free/'.length);
+      if (!token || token !== env.GNS_FREE_TOKEN) return new Response('Forbidden', { status: 403 });
+      return freeYamlResponse(generatedFreeYaml);
+    }
+    if (path.startsWith('/free-status/')) {
+      const token = path.slice('/free-status/'.length);
+      if (!token || token !== env.GNS_FREE_TOKEN) return json({ error: 'Forbidden' }, 403);
+      return json(generatedFreeStatus);
     }
     if (path === '/admin/nodes') {
       if (!isAuthorized(request, url, env)) return json({ error: 'Forbidden' }, 403);

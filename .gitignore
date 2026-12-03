@@ -6,10 +6,12 @@ server/node_modules/
 server/config/tunnel.token
 server/config/sources.local.json
 server/config/residential.json
+server/config/free-pool.json
 server/data/
 server/bin/mihomo
 server/bin/*.gz
 server/edge-worker/generated.mjs
+server/edge-worker/generated-free.mjs
 *.sqlite
 *.sqlite3
 *.log

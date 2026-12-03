@@ -381,11 +381,21 @@ function mergeOfflineIntel(openAsn, anonymous, merged, reverse) {
   const openVerdict = openAsn?.core_verdict || '';
   const haystack = `${as} ${merged?.asn?.as_domain || ''}`.toLowerCase();
   const marker = OFFLINE_DATACENTER_MARKERS.find((item) => haystack.includes(item));
+  // The country code comes from the geolocation section of the merged
+  // database. Registered country is kept separately because it is often the
+  // country of the network operator, not of the observed egress location.
+  const countryCode = merged?.country?.iso_code
+    || merged?.registered_country?.iso_code
+    || '';
   return {
     as,
     isp: org,
     org,
     asn,
+    country_code: countryCode ? String(countryCode).toUpperCase() : '',
+    registered_country: merged?.registered_country?.iso_code
+      ? String(merged.registered_country.iso_code).toUpperCase()
+      : '',
     hosting: Boolean(
       anonymousProxy.is_hosting_provider || mergedProxy.is_hosting ||
       openAsn?.datacenter_range || openAsn?.hosting_extra || openVerdict === 'hosting',

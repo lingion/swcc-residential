@@ -221,18 +221,42 @@ test('Free pool selection drops excluded nodes, prefers purity and deduplicates 
   assert.equal(ips[1], '198.51.100.2');
 });
 
-test('Free pool selection can publish several nodes behind one egress IP', () => {
-  const probes = [
-    { ok: true, egress_ip: '198.51.100.1', latency_ms: 10, connectivity_score: 100, purity: { score: 90, reasons: [], country_code: 'US' } },
-    { ok: true, egress_ip: '198.51.100.1', latency_ms: 20, connectivity_score: 100, purity: { score: 90, reasons: [], country_code: 'US' } },
-    { ok: true, egress_ip: '198.51.100.1', latency_ms: 30, connectivity_score: 100, purity: { score: 90, reasons: [], country_code: 'US' } },
-    { ok: true, egress_ip: '198.51.100.2', latency_ms: 40, connectivity_score: 100, purity: { score: 80, reasons: [], country_code: 'JP' } },
-  ];
-  const selected = selectFreePoolPublishable(probes, 10, { max_per_egress: 2 });
-  assert.equal(selected.length, 3);
+test('Free pool selection covers distinct egress IPs first, then fills up', () => {
+  const probes = [];
+  for (let index = 0; index < 5; index += 1) {
+    probes.push({ ok: true, egress_ip: '198.51.100.1', latency_ms: index, connectivity_score: 100, purity: { score: 90, reasons: [], country_code: 'US' } });
+    probes.push({ ok: true, egress_ip: '198.51.100.2', latency_ms: index, connectivity_score: 100, purity: { score: 90, reasons: [], country_code: 'JP' } });
+  }
+  const selected = selectFreePoolPublishable(probes, 10, { maxPerEgress: 2 });
+  assert.equal(selected.length, 4);
   const ips = selected.map((probe) => probe.egress_ip);
+  // Both exits are represented before any exit is duplicated.
+  assert.equal(new Set(ips).size, 2);
   assert.equal(ips.filter((ip) => ip === '198.51.100.1').length, 2);
-  assert.equal(ips.filter((ip) => ip === '198.51.100.2').length, 1);
+  assert.equal(ips.filter((ip) => ip === '198.51.100.2').length, 2);
+});
+
+test('Free pool per-egress cap is read from the normalized config', () => {
+  const config = normalizeFreePoolConfig(baseConfig({
+    publish_size: 50,
+    pool_size: 50,
+    max_per_egress: 4,
+    sources: [{ id: 'a', url: 'https://a.example.com/sub' }],
+  }));
+  assert.equal(config.maxPerEgress, 4);
+
+  const probes = [];
+  for (let index = 0; index < 10; index += 1) {
+    probes.push({
+      ok: true,
+      egress_ip: '198.51.100.1',
+      latency_ms: index,
+      connectivity_score: 100,
+      purity: { score: 90, reasons: [], country_code: 'US' },
+    });
+  }
+  const selected = selectFreePoolPublishable(probes, 50, config);
+  assert.equal(selected.length, 4);
 });
 
 test('Free pool selection keeps datacenter-hosted nodes but ranks them lower', () => {

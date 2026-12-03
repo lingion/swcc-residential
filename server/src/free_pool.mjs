@@ -167,7 +167,7 @@ export function normalizeFreePoolConfig(raw) {
   const attempts = Math.max(1, Math.min(5, Number(raw.attempts) || FREE_POOL_DEFAULTS.attempts));
   const screenLimit = Math.max(1, Math.floor(Number(raw.screen_limit) || FREE_POOL_DEFAULTS.screenLimit));
   const screenDeadlineMs = Math.max(30000, Number(raw.screen_deadline_ms) || FREE_POOL_DEFAULTS.screenDeadlineMs);
-  const maxPerEgress = Math.max(1, Math.min(10, Number(raw.max_per_egress) || 1));
+  const maxPerEgress = Math.max(1, Math.min(20, Number(raw.max_per_egress) || 1));
   // Reasons that disqualify a node outright. The defaults mirror the
   // residential screening rules that are already proven in production:
   // datacenter ASN markers, proxy/VPN/Tor/CDN evidence and public proxy
@@ -748,7 +748,7 @@ export async function probeFreePool(config, poolEntries, {
  */
 export function selectFreePoolPublishable(probes, publishSize, config = {}) {
   const exclude = new Set(config.excludeReasons || DEFAULT_EXCLUDE_REASONS);
-  const maxPerEgress = Math.max(1, Number(config.max_per_egress) || 1);
+  const maxPerEgress = Math.max(1, Number(config.maxPerEgress) || 1);
   const passing = (probes || []).filter((probe) => probe?.ok && probe.egress_ip);
   const ranked = passing
     .filter((probe) => {
@@ -772,12 +772,28 @@ export function selectFreePoolPublishable(probes, publishSize, config = {}) {
     });
   const egressCounts = new Map();
   const selected = [];
+  const limit = Math.min(publishSize, config.effectivePublishSize || publishSize);
+
+  // First pass: one node per egress IP, so the published set covers as many
+  // distinct exits as the pool can offer.
   for (const probe of ranked) {
-    const used = egressCounts.get(probe.egress_ip) || 0;
-    if (used >= maxPerEgress) continue;
-    egressCounts.set(probe.egress_ip, used + 1);
+    if (egressCounts.has(probe.egress_ip)) continue;
+    egressCounts.set(probe.egress_ip, 1);
     selected.push(probe);
-    if (selected.length >= Math.min(publishSize, config.effectivePublishSize || publishSize)) break;
+    if (selected.length >= limit) break;
+  }
+
+  // Second pass: fill the remaining slots with additional nodes behind an
+  // already published egress, up to the per-egress cap.
+  if (selected.length < limit) {
+    for (const probe of ranked) {
+      if (selected.includes(probe)) continue;
+      const used = egressCounts.get(probe.egress_ip) || 0;
+      if (used >= maxPerEgress) continue;
+      egressCounts.set(probe.egress_ip, used + 1);
+      selected.push(probe);
+      if (selected.length >= limit) break;
+    }
   }
   return selected;
 }

@@ -602,6 +602,10 @@ export async function probeFreePool(config, poolEntries, {
   attempts = config?.attempts || FREE_POOL_DEFAULTS.attempts,
   intel = null,
   log = () => {},
+  createProbeAgent = null,
+  probeNode = null,
+  startMihomo = null,
+  selectProxy = null,
 } = {}) {
   if (!config?.enabled || poolEntries.length === 0) return [];
   if (!mihomoBin) throw new Error('probeFreePool requires a mihomo binary');
@@ -638,25 +642,43 @@ export async function probeFreePool(config, poolEntries, {
     let proc = null;
     let agent = null;
     try {
-      proc = spawn(mihomoBin, ['-d', workDir], { stdio: 'ignore' });
-      // A shard holds hundreds of proxy definitions, so mihomo needs more than
-      // the default window to parse them and open the controller port.
-      const ready = await waitForPort(controllerPort, 60000);
-      if (!ready) throw new Error(`mihomo startup timeout on port ${controllerPort}`);
-      agent = new ProxyAgent(`http://127.0.0.1:${mixedPort}`);
+      if (startMihomo) {
+        proc = await startMihomo({ mihomoBin, workDir, controllerPort, mixedPort, groupName, proxies });
+      } else {
+        proc = spawn(mihomoBin, ['-d', workDir], { stdio: 'ignore' });
+        // A shard holds hundreds of proxy definitions, so mihomo needs more
+        // than the default window to parse them and open the controller port.
+        const ready = await waitForPort(controllerPort, 60000);
+        if (!ready) throw new Error(`mihomo startup timeout on port ${controllerPort}`);
+      }
 
       for (const [index, proxy] of proxies.entries()) {
         const entry = shard[index];
         const position = indexByFingerprint.get(entry.meta.fingerprint);
         let probe = null;
         for (let attempt = 1; attempt <= attempts; attempt += 1) {
+          // The proxy agent must be rebuilt for every node. Undici keeps
+          // pooled connections alive, and a pooled connection still carries
+          // the tunnel of the node that opened it. Reusing one agent across
+          // nodes made the probe report the previous node's egress IP, so a
+          // pool of hundreds of nodes collapsed onto a handful of exits.
+          if (agent) await agent.close().catch(() => {});
+          agent = createProbeAgent
+            ? createProbeAgent(mixedPort)
+            : new ProxyAgent(`http://127.0.0.1:${mixedPort}`);
           try {
-            await switchMihomoGroup(controllerUrl, groupName, proxy.name);
+            if (selectProxy) {
+              await selectProxy({ controllerUrl, groupName, proxyName: proxy.name });
+            } else {
+              await switchMihomoGroup(controllerUrl, groupName, proxy.name);
+            }
           } catch (err) {
             probe = { ok: false, error: 'switch_failed', detail: err.message, latency_ms: 0 };
             break;
           }
-          probe = await probeOneNode(config, agent);
+          probe = probeNode
+            ? await probeNode(config, agent)
+            : await probeOneNode(config, agent);
           if (probe.ok) break;
           if (attempt < attempts) {
             await new Promise((resolve) => setTimeout(resolve, 400 * attempt));

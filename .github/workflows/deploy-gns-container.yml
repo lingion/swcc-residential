@@ -6,8 +6,6 @@ on:
     paths:
       - 'server/**'
       - '.github/workflows/deploy-gns-container.yml'
-  schedule:
-    - cron: '*/30 * * * *'
   workflow_dispatch:
 
 concurrency:

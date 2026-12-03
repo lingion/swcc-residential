@@ -753,13 +753,13 @@ export function selectFreePoolPublishable(probes, publishSize, config = {}) {
   const ranked = passing
     .filter((probe) => {
       const reasons = probe.purity?.reasons || [];
-      return !reasons.some((reason) => (
-        exclude.has(reason)
-        // A datacenter ASN marker is conclusive. A PTR marker is not: the
-        // residential scorer already lowers the score for a generic PTR, so
-        // it must not remove the node outright.
-        || reason.startsWith('asn:')
-      ));
+      // Only the configured hard blocks remove a node outright. A datacenter
+      // ASN or a PTR marker already lowers the purity score, which is what
+      // decides the ranking. Treating them as rejections here contradicts the
+      // scoring rules and starves the published set: free feeds are hosted in
+      // datacenters by nature, so almost every candidate carries such a
+      // marker and the pool collapsed to a fraction of the publish target.
+      return !reasons.some((reason) => exclude.has(reason));
     })
     .sort((a, b) => {
       const aScore = a.purity?.score ?? -1;

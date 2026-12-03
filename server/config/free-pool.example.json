@@ -3,8 +3,8 @@
   "pool_size": 500,
   "publish_size": 100,
   "per_source_limit": 400,
-  "screen_limit": 2500,
-  "screen_deadline_ms": 420000,
+  "screen_limit": 4000,
+  "screen_deadline_ms": 600000,
   "max_per_egress": 10,
   "connectivity_min_targets": 2,
   "probe_timeout_ms": 10000,
@@ -61,6 +61,41 @@
       "id": "ermaozi-clash",
       "name": "ermaozi/get_subscribe clash",
       "url": "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/clash.yml"
+    },
+    {
+      "id": "v2ray-splitted-vmess",
+      "name": "mahdibland/V2RayAggregator vmess",
+      "url": "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/splitted/vmess.txt"
+    },
+    {
+      "id": "v2ray-splitted-trojan",
+      "name": "mahdibland/V2RayAggregator trojan",
+      "url": "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/splitted/trojan.txt"
+    },
+    {
+      "id": "v2ray-splitted-ss",
+      "name": "mahdibland/V2RayAggregator ss",
+      "url": "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/splitted/ss.txt"
+    },
+    {
+      "id": "v2ray-sub-merge",
+      "name": "mahdibland/V2RayAggregator merged",
+      "url": "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt"
+    },
+    {
+      "id": "nomorewalls-yaml",
+      "name": "peasoft/NoMoreWalls yaml",
+      "url": "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.yml"
+    },
+    {
+      "id": "eternity-yaml",
+      "name": "mahdibland/Eternity yaml",
+      "url": "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/Eternity.yml"
+    },
+    {
+      "id": "anaer-clash",
+      "name": "anaer/Sub clash",
+      "url": "https://raw.githubusercontent.com/anaer/Sub/main/clash.yaml"
     }
   ]
 }

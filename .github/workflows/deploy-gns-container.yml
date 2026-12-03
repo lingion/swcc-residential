@@ -6,12 +6,13 @@ on:
     paths:
       - 'server/**'
       - '.github/workflows/deploy-gns-container.yml'
-  schedule:
-    - cron: '*/30 * * * *'
   workflow_dispatch:
 
 concurrency:
-  group: deploy-gns-residential
+  # The group must include the ref. A shared group cancels a branch run when
+  # the scheduled main run starts, which killed the branch run mid-probe and
+  # left the branch without a verified result.
+  group: deploy-gns-residential-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:

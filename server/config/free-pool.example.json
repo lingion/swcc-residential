@@ -3,8 +3,8 @@
   "pool_size": 500,
   "publish_size": 100,
   "per_source_limit": 400,
-  "screen_limit": 2500,
-  "screen_deadline_ms": 420000,
+  "screen_limit": 4000,
+  "screen_deadline_ms": 600000,
   "max_per_egress": 10,
   "connectivity_min_targets": 2,
   "probe_timeout_ms": 10000,
@@ -61,6 +61,31 @@
       "id": "ermaozi-clash",
       "name": "ermaozi/get_subscribe clash",
       "url": "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/clash.yml"
+    },
+    {
+      "id": "free18",
+      "name": "free18/v2ray",
+      "url": "https://raw.githubusercontent.com/free18/v2ray/main/c.yaml"
+    },
+    {
+      "id": "erma-reachable",
+      "name": "ermaozi/get_subscribe reachable",
+      "url": "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/reachable/v2ray.txt"
+    },
+    {
+      "id": "erma-untested",
+      "name": "ermaozi/get_subscribe untested",
+      "url": "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/untested/clash.yml"
+    },
+    {
+      "id": "aliilapro",
+      "name": "ALIILAPRO/v2rayNG-Config",
+      "url": "https://raw.githubusercontent.com/ALIILAPRO/v2rayNG-Config/main/sub.txt"
+    },
+    {
+      "id": "anaer-clash",
+      "name": "anaer/Sub clash",
+      "url": "https://raw.githubusercontent.com/anaer/Sub/main/clash.yaml"
     }
   ]
 }

@@ -211,8 +211,12 @@ test('Free pool selection drops excluded nodes, prefers purity and deduplicates 
 
   const selected = selectFreePoolPublishable(probes, 10, { excludeReasons: ['tor'] });
   const ips = selected.map((probe) => probe.egress_ip);
-  // A datacenter ASN marker is conclusive.
-  assert.ok(!ips.includes('198.51.100.3'));
+  // A datacenter ASN marker only lowers the purity score. Free feeds are
+  // hosted in datacenters by nature, so rejecting on the marker would starve
+  // the published set and collapse it to a fraction of the publish target.
+  assert.ok(ips.includes('198.51.100.3'));
+  // It still ranks behind a clean node.
+  assert.equal(ips.indexOf('198.51.100.3'), 2);
   // Tor is rejected on principle.
   assert.ok(!ips.includes('198.51.100.4'));
   // The default keeps one node per egress IP.

@@ -78,9 +78,9 @@ jobs:
             data/ip-intel/open-anonymous-ip-plus.mmdb \
             855aee7e574aa4cc57bbf2d676f7ab9b375ddb1e17ecbdb37db5f9b3202b819f
           fetch_checked \
-            'https://github.com/NetworkCats/Merged-IP-Data/releases/download/2026.12.01/Merged-IP.mmdb' \
+            'https://github.com/NetworkCats/Merged-IP-Data/releases/download/2026.12.04/Merged-IP.mmdb' \
             data/ip-intel/Merged-IP.mmdb \
-            b7b25ec519019179c2279003cf0625a1de1c41df158d58cf5fc76a0b01f45c7f
+            dca3687a258bdd213cec80d6054ee3ba8e9b488aed317f4c3ca41e9bf643ddf5
 
       - name: Run server tests
         working-directory: server

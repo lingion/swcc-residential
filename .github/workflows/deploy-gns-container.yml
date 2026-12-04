@@ -97,21 +97,9 @@ jobs:
         working-directory: server
         run: ./tools/fetch-singbox-linux.sh
 
-      # The free pool must be generated first: the residential relay group
-      # (the first hop of every home exit) is backed by the same screened and
-      # ranked free nodes, and it reads data/generated-free.yaml.
-      - name: Generate free-node subscription
-        working-directory: server
-        env:
-          GNS_FREE_POOL_JSON: ${{ secrets.GNS_FREE_POOL_JSON }}
-        run: |
-          set -euo pipefail
-          RESIDENTIAL_OPENASN_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/openasn.mmdb" \
-          RESIDENTIAL_ANONYMOUS_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/open-anonymous-ip-plus.mmdb" \
-          RESIDENTIAL_MERGED_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/Merged-IP.mmdb" \
-          MIHOMO_BIN="$GITHUB_WORKSPACE/server/bin/mihomo" \
-          node scripts/generate-free-once.mjs
-
+      # Generate the private main subscription first: it is strictly isolated
+      # from the free pool and exports screened standard residential exits so
+      # the free subscription step can attach them without probing twice.
       - name: Generate probed edge artifacts
         working-directory: server
         env:
@@ -131,7 +119,24 @@ jobs:
           MIHOMO_BIN="$GITHUB_WORKSPACE/server/bin/mihomo" \
           SINGBOX_BIN="$GITHUB_WORKSPACE/server/bin/sing-box" \
           node scripts/generate-once.mjs
-          node scripts/verify-artifacts.mjs
+
+      - name: Generate free-node subscription
+        working-directory: server
+        env:
+          GNS_FREE_POOL_JSON: ${{ secrets.GNS_FREE_POOL_JSON }}
+          GNS_RESIDENTIAL_JSON: ${{ secrets.GNS_RESIDENTIAL_JSON }}
+          GLOBALPING_API_TOKEN: ${{ secrets.GLOBALPING_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          RESIDENTIAL_OPENASN_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/openasn.mmdb" \
+          RESIDENTIAL_ANONYMOUS_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/open-anonymous-ip-plus.mmdb" \
+          RESIDENTIAL_MERGED_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/Merged-IP.mmdb" \
+          MIHOMO_BIN="$GITHUB_WORKSPACE/server/bin/mihomo" \
+          node scripts/generate-free-once.mjs
+
+      - name: Verify generated artifacts
+        working-directory: server
+        run: node scripts/verify-artifacts.mjs
 
       - name: Deploy edge Worker
         working-directory: server

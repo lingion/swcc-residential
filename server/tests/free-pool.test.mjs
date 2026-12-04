@@ -440,3 +440,76 @@ test('Free pool probing uses a fresh proxy agent per node', async () => {
     '198.51.100.3',
   ]);
 });
+
+test('Free pool selection drops China-blocked nodes and prefers lower China latency', () => {
+  const makeCandidate = (id, egress_ip, cn_probe, score = 80) => ({
+    ok: true,
+    egress_ip,
+    connectivity_score: 100,
+    latency_ms: 100,
+    purity: { score, reasons: [] },
+    cn_probe,
+    meta: {
+      sourceName: id,
+      proxyDict: { name: id, type: 'vless', server: `${id}.example.com`, port: 443 },
+    },
+  });
+
+  const probes = [
+    makeCandidate('blocked', '1.1.1.1', { checked: true, reachable: false, avg_latency_ms: null }, 100),
+    makeCandidate('slow-cn', '2.2.2.2', { checked: true, reachable: true, avg_latency_ms: 180 }, 80),
+    makeCandidate('fast-cn', '3.3.3.3', { checked: true, reachable: true, avg_latency_ms: 45 }, 80),
+    makeCandidate('unchecked', '4.4.4.4', { checked: false, reachable: null, reason: 'rate_limited' }, 95),
+  ];
+
+  const strictSelected = selectFreePoolPublishable(probes, 10, { cnRequireReachable: true });
+  assert.deepEqual(strictSelected.map((p) => p.meta.sourceName), ['fast-cn', 'slow-cn']);
+
+  // If the CN probing API failed completely (no candidate got checked=true),
+  // selection degrades gracefully instead of emptying the subscription.
+  const noSignalProbes = [
+    makeCandidate('a', '5.5.5.5', { checked: false, reachable: null, error: 'api_timeout' }, 90),
+    makeCandidate('b', '6.6.6.6', { checked: false, reachable: null, error: 'api_timeout' }, 70),
+  ];
+  const degraded = selectFreePoolPublishable(noSignalProbes, 10, { cnRequireReachable: true });
+  assert.deepEqual(degraded.map((p) => p.meta.sourceName), ['a', 'b']);
+});
+
+test('Free pool config attaches standard residential exits via free relay and excludes premium exits', () => {
+  const selected = [
+    {
+      ok: true,
+      egress_ip: '203.0.113.10',
+      purity: { score: 80, country_code: 'JP', reasons: [] },
+      meta: {
+        sourceName: 'free-jp',
+        proxyDict: { name: 'free-jp', type: 'trojan', server: 'jp.example.com', port: 443, password: 'pw' },
+      },
+    },
+  ];
+  const config = buildFreePoolConfig(selected, {
+    standardExits: [
+      { id: 'std-us', host: 'us.home.example', port: 7149, tier: 'standard', region: 'US', scheme: 'https' },
+      { id: 'std-jp', host: 'jp.home.example', port: 7149, tier: 'standard', region: 'JP', scheme: 'https' },
+      { id: 'prem-us', host: 'prem.home.example', port: 8080, tier: 'premium', region: 'US', scheme: 'http', username: 'u', secret: 'p' },
+    ],
+  });
+
+  assert.deepEqual(ConfigValidator.validateStructure(config), []);
+  const proxyNames = config.proxies.map((p) => p.name);
+  assert.ok(proxyNames.includes('家宽-std-us'));
+  assert.ok(proxyNames.includes('家宽-std-jp'));
+  assert.ok(!proxyNames.includes('家宽-prem-us'), 'premium exit must never be attached to free subscription');
+
+  const stdHome = config.proxies.find((p) => p.name === '家宽-std-us');
+  assert.equal(stdHome['dialer-proxy'], '免费节点-中转');
+  assert.equal(stdHome.udp, false);
+
+  const freeRelay = config['proxy-groups'].find((g) => g.name === '免费节点-中转');
+  assert.equal(freeRelay.type, 'url-test');
+  assert.equal(freeRelay.proxies.length, 1);
+  assert.ok(freeRelay.proxies[0].startsWith('免费-'));
+
+  const selector = config['proxy-groups'].find((g) => g.name === '免费节点选择');
+  assert.equal(selector.proxies[0], '家宽-标准-自动', 'standard residential auto group should be the default choice');
+});

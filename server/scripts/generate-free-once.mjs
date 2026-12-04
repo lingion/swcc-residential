@@ -5,6 +5,12 @@ import yaml from 'js-yaml';
 
 import { ConfigValidator } from '../src/validator.mjs';
 import { openOfflineIpIntel } from '../src/ip_intel.mjs';
+import { probeFreePoolChinaReachability } from '../src/cn_probe.mjs';
+import {
+  loadResidentialConfig,
+  probeResidentialExits,
+  selectEligibleStandardExits,
+} from '../src/residential.mjs';
 import {
   buildFreePoolConfig,
   collectFreePoolCandidates,
@@ -77,17 +83,60 @@ if (!freePool) {
       intel,
       log: (message) => console.log(message),
     });
-    const selected = selectFreePoolPublishable(probes, freePool.publishSize, freePool);
-    const summary = summarizeFreePool(freePool, pool, probes, selected);
+
+    const cnResult = await probeFreePoolChinaReachability(probes, {
+      enabled: freePool.cnProbeEnabled,
+      probeCount: freePool.cnProbeCount,
+      concurrency: freePool.cnConcurrency,
+      maxEndpoints: freePool.cnMaxEndpoints,
+      apiToken: process.env.GLOBALPING_API_TOKEN || '',
+      log: (message) => console.log(message),
+    });
+
+    const selected = selectFreePoolPublishable(cnResult.probes, freePool.publishSize, freePool);
+    const summary = summarizeFreePool(freePool, pool, cnResult.probes, selected);
     summary.screened = screened.length;
     summary.alive = alive;
+    summary.cn_probe = cnResult.summary;
     console.log(`[free-pool] ${JSON.stringify({ ...summary, top: undefined })}`);
 
     if (selected.length === 0) {
       throw new Error('Free node pool produced no publishable node');
     }
 
-    const freeConfig = buildFreePoolConfig(selected);
+    // Attach screened standard-tier residential exits (never premium exits).
+    // Prefer the handoff written by generate-once.mjs in the same CI run; fall
+    // back to probing standard exits directly if run standalone.
+    let standardExits = [];
+    const handoffPath = path.join(dataDir, 'residential-standard-exits.json');
+    if (fs.existsSync(handoffPath)) {
+      try {
+        const handoff = JSON.parse(fs.readFileSync(handoffPath, 'utf8'));
+        if (Array.isArray(handoff?.exits)) {
+          standardExits = handoff.exits.filter((exit) => exit?.tier === 'standard');
+        }
+      } catch (err) {
+        console.warn(`[free-pool] failed to read residential standard exits handoff: ${err.message}`);
+      }
+    } else {
+      const residential = loadResidentialConfig(
+        path.join(root, 'config/residential.json'),
+        process.env.GNS_RESIDENTIAL_JSON || ''
+      );
+      if (residential) {
+        const standardOnly = {
+          ...residential,
+          exits: residential.exits.filter((exit) => exit.tier === 'standard'),
+        };
+        if (standardOnly.exits.length > 0) {
+          const resProbes = await probeResidentialExits(standardOnly, { intel });
+          standardExits = selectEligibleStandardExits(standardOnly, resProbes);
+        }
+      }
+    }
+    summary.residential_standard_exits = standardExits.map((exit) => exit.id);
+
+    const freeConfig = buildFreePoolConfig(selected, { standardExits });
     const structureErrors = ConfigValidator.validateStructure(freeConfig);
     if (structureErrors.length > 0) {
       throw new Error(`Free pool structure validation failed: ${structureErrors.join('; ')}`);

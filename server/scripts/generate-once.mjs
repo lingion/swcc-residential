@@ -7,8 +7,7 @@ import { Normalizer } from '../src/normalizer.mjs';
 import { IpIntelligence, openOfflineIpIntel } from '../src/ip_intel.mjs';
 import { ProbeRunner } from '../src/probe_runner.mjs';
 import { Orchestrator } from '../src/orchestrator.mjs';
-import { loadResidentialConfig, probeResidentialExits } from '../src/residential.mjs';
-import { loadRelayPool } from '../src/relay_pool.mjs';
+import { loadResidentialConfig, probeResidentialExits, selectEligibleStandardExits } from '../src/residential.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -65,18 +64,11 @@ const intel = residential ? await openOfflineIpIntel({
   anonymousPath: process.env.RESIDENTIAL_ANONYMOUS_MMDB,
   mergedPath: process.env.RESIDENTIAL_MERGED_MMDB,
 }) : null;
-// The free-node pool is generated before this step and published as its own
-// subscription. The same screened nodes also back the first-hop relay group
-// of the residential exits.
-const relayPool = loadRelayPool(path.join(dataDir, 'generated-free.yaml'));
-console.log(JSON.stringify({
-  relay_pool: {
-    available: relayPool.available,
-    candidates: relayPool.total,
-    members: relayPool.mihomoProxies.length,
-    singbox_members: relayPool.singBoxOutbounds.length,
-  },
-}));
+// The main subscription is strictly isolated from the free-node pool: its
+// first-hop relay groups only ever use the private airport feed. Standard
+// residential exits that pass probing are exported to a local handoff file so
+// the standalone free subscription can attach them without probing twice.
+let lastResidentialProbes = null;
 const orchestrator = new Orchestrator({
   fetcher,
   probeRunner,
@@ -86,11 +78,23 @@ const orchestrator = new Orchestrator({
   geodataDir: path.join(dataDir, 'mihomo-geodata'),
   settings,
   residential,
-  residentialProber: residential ? (config) => probeResidentialExits(config, { intel }) : undefined,
-  relayPool,
+  residentialProber: residential ? async (config) => {
+    lastResidentialProbes = await probeResidentialExits(config, { intel });
+    return lastResidentialProbes;
+  } : undefined,
+  relayPool: null,
 });
 const result = await orchestrator.generateSubscription({ forceRefresh: true, forceReprobe: true });
 await intel?.close();
+if (residential && Array.isArray(lastResidentialProbes)) {
+  const standardExits = selectEligibleStandardExits(residential, lastResidentialProbes);
+  fs.writeFileSync(
+    path.join(dataDir, 'residential-standard-exits.json'),
+    JSON.stringify({ generated_at: new Date().toISOString(), exits: standardExits }, null, 2),
+    'utf8'
+  );
+  console.log(JSON.stringify({ exported_standard_exits: standardExits.map((exit) => exit.id) }));
+}
 const nodes = storage.getAllNodes().map((node) => ({
   ...node,
   gemini_details: JSON.parse(node.gemini_details_json || '{}'),

@@ -4,12 +4,14 @@ import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
 
 /**
- * Asserts the published artifacts really carry the intended structure.
+ * Asserts the published artifacts maintain strict token/pool isolation:
  *
- * The residential relay group is the first hop of every home exit. When the
- * free pool backs it, the group must contain only free relay members. A
- * silent fallback to the airport feed must fail the deployment instead of
- * publishing a configuration that looks healthy but is not.
+ * 1. The main subscription (/sub/<GNS_TOKEN>) relay groups must NEVER contain
+ *    free-pool nodes. All first-hop relays come strictly from the private
+ *    airport feed.
+ * 2. The free subscription (/free/<GNS_FREE_TOKEN>) must back its own relay
+ *    group with screened free nodes, attach the screened standard residential
+ *    exits when available, and NEVER include premium residential exits.
  */
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -17,8 +19,14 @@ const root = path.resolve(here, '..');
 const dataDir = path.join(root, 'data');
 
 const RELAY_GROUP = '中转-测速';
-const RELAY_PREFIX = '中转-免费-';
+const PREMIUM_RELAY_GROUP = '中转-测速-高级';
+const FREE_RELAY_GROUP = '免费节点-中转';
 const errors = [];
+
+function isFreeNodeName(name) {
+  const value = String(name || '');
+  return value.startsWith('中转-免费-') || value.startsWith('免费-');
+}
 
 function readYaml(file) {
   if (!fs.existsSync(file)) {
@@ -28,9 +36,9 @@ function readYaml(file) {
   return yaml.load(fs.readFileSync(file, 'utf8'));
 }
 
-function readJson(file) {
+function readJson(file, { optional = false } = {}) {
   if (!fs.existsSync(file)) {
-    errors.push(`missing artifact: ${path.relative(root, file)}`);
+    if (!optional) errors.push(`missing artifact: ${path.relative(root, file)}`);
     return null;
   }
   return JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -40,6 +48,7 @@ const freeYaml = readYaml(path.join(dataDir, 'generated-free.yaml'));
 const freeStatus = readJson(path.join(dataDir, 'generated-free-status.json'));
 const residentialYaml = readYaml(path.join(dataDir, 'generated-probed.yaml'));
 const residentialSingBox = readJson(path.join(dataDir, 'generated-probed.singbox.json'));
+const standardHandoff = readJson(path.join(dataDir, 'residential-standard-exits.json'), { optional: true });
 
 if (freeStatus && !freeStatus.ok) {
   errors.push(`free pool status is not ok: ${freeStatus.error || 'unknown error'}`);
@@ -48,58 +57,122 @@ if (freeStatus && freeStatus.published < 1) {
   errors.push(`free pool published no node (published=${freeStatus.published})`);
 }
 
+const premiumExitNames = new Set();
+
 if (residentialYaml) {
-  const group = (residentialYaml['proxy-groups'] || []).find((item) => item?.name === RELAY_GROUP);
-  if (!group) {
-    errors.push(`relay group '${RELAY_GROUP}' is missing from the mihomo subscription`);
-  } else {
+  const proxyNames = new Set((residentialYaml.proxies || []).map((proxy) => proxy?.name));
+  for (const proxy of residentialYaml.proxies || []) {
+    if (proxy?.['dialer-proxy'] === PREMIUM_RELAY_GROUP && proxy?.name) {
+      premiumExitNames.add(proxy.name);
+    }
+  }
+  for (const groupName of [RELAY_GROUP, PREMIUM_RELAY_GROUP]) {
+    const group = (residentialYaml['proxy-groups'] || []).find((item) => item?.name === groupName);
+    if (!group) {
+      if (groupName === RELAY_GROUP) {
+        errors.push(`relay group '${groupName}' is missing from the mihomo subscription`);
+      }
+      continue;
+    }
     const members = group.proxies || [];
     if (members.length === 0) {
-      errors.push(`relay group '${RELAY_GROUP}' has no member`);
+      errors.push(`relay group '${groupName}' has no member`);
     }
-    const foreign = members.filter((name) => !String(name).startsWith(RELAY_PREFIX));
-    if (foreign.length > 0) {
+    const leaked = members.filter(isFreeNodeName);
+    if (leaked.length > 0) {
       errors.push(
-        `relay group '${RELAY_GROUP}' still holds ${foreign.length} non-free member(s): `
-        + foreign.slice(0, 5).join(', ')
+        `main subscription relay group '${groupName}' leaked ${leaked.length} free node(s): `
+        + leaked.slice(0, 5).join(', ')
       );
     }
-    const proxyNames = new Set((residentialYaml.proxies || []).map((proxy) => proxy?.name));
     const dangling = members.filter((name) => !proxyNames.has(name));
     if (dangling.length > 0) {
-      errors.push(`relay group references undefined proxy: ${dangling.slice(0, 5).join(', ')}`);
+      errors.push(`relay group '${groupName}' references undefined proxy: ${dangling.slice(0, 5).join(', ')}`);
     }
     console.log(JSON.stringify({
-      relay_group: { members: members.length, free_members: members.length - foreign.length },
+      main_relay_group: { name: groupName, members: members.length, free_leaked: leaked.length },
     }));
   }
 }
 
 if (residentialSingBox) {
-  const outbound = (residentialSingBox.outbounds || []).find((item) => item?.tag === RELAY_GROUP);
-  if (!outbound) {
-    errors.push(`relay group '${RELAY_GROUP}' is missing from the sing-box subscription`);
-  } else {
+  const tags = new Set((residentialSingBox.outbounds || []).map((item) => item?.tag));
+  for (const groupTag of [RELAY_GROUP, PREMIUM_RELAY_GROUP]) {
+    const outbound = (residentialSingBox.outbounds || []).find((item) => item?.tag === groupTag);
+    if (!outbound) {
+      if (groupTag === RELAY_GROUP) {
+        errors.push(`relay group '${groupTag}' is missing from the sing-box subscription`);
+      }
+      continue;
+    }
     const members = outbound.outbounds || [];
     if (members.length === 0) {
-      errors.push(`sing-box relay group '${RELAY_GROUP}' has no member`);
+      errors.push(`sing-box relay group '${groupTag}' has no member`);
     }
-    const foreign = members.filter((tag) => !String(tag).startsWith(RELAY_PREFIX));
-    if (foreign.length > 0) {
+    const leaked = members.filter(isFreeNodeName);
+    if (leaked.length > 0) {
       errors.push(
-        `sing-box relay group '${RELAY_GROUP}' still holds ${foreign.length} non-free member(s): `
-        + foreign.slice(0, 5).join(', ')
+        `sing-box main relay group '${groupTag}' leaked ${leaked.length} free node(s): `
+        + leaked.slice(0, 5).join(', ')
       );
     }
-    const tags = new Set((residentialSingBox.outbounds || []).map((item) => item?.tag));
     const dangling = members.filter((tag) => !tags.has(tag));
     if (dangling.length > 0) {
-      errors.push(`sing-box relay group references undefined outbound: ${dangling.slice(0, 5).join(', ')}`);
+      errors.push(`sing-box relay group '${groupTag}' references undefined outbound: ${dangling.slice(0, 5).join(', ')}`);
     }
     console.log(JSON.stringify({
-      singbox_relay_group: { members: members.length, free_members: members.length - foreign.length },
+      singbox_main_relay_group: { name: groupTag, members: members.length, free_leaked: leaked.length },
     }));
   }
+}
+
+if (freeYaml) {
+  const freeProxies = freeYaml.proxies || [];
+  const freeProxyMap = new Map(freeProxies.map((proxy) => [proxy?.name, proxy]));
+  const freeRelay = (freeYaml['proxy-groups'] || []).find((group) => group?.name === FREE_RELAY_GROUP);
+  if (!freeRelay) {
+    errors.push(`free subscription is missing relay group '${FREE_RELAY_GROUP}'`);
+  } else {
+    const members = freeRelay.proxies || [];
+    if (members.length === 0) {
+      errors.push(`free relay group '${FREE_RELAY_GROUP}' has no member`);
+    }
+    const nonFree = members.filter((name) => !String(name).startsWith('免费-'));
+    if (nonFree.length > 0) {
+      errors.push(`free relay group '${FREE_RELAY_GROUP}' contains non-free member(s): ${nonFree.slice(0, 5).join(', ')}`);
+    }
+    const dangling = members.filter((name) => !freeProxyMap.has(name));
+    if (dangling.length > 0) {
+      errors.push(`free relay group references undefined proxy: ${dangling.slice(0, 5).join(', ')}`);
+    }
+  }
+
+  // Premium exits must never appear in the free subscription.
+  const leakedPremium = freeProxies
+    .map((proxy) => proxy?.name)
+    .filter((name) => premiumExitNames.has(name));
+  if (leakedPremium.length > 0) {
+    errors.push(`free subscription leaked premium exit(s): ${leakedPremium.join(', ')}`);
+  }
+
+  // When standard exits were exported, verify they are attached via FREE_RELAY_GROUP.
+  const expectedStandard = Array.isArray(standardHandoff?.exits) ? standardHandoff.exits : [];
+  for (const exit of expectedStandard) {
+    const expectedName = `家宽-${exit.id}`;
+    const proxy = freeProxyMap.get(expectedName);
+    if (!proxy) {
+      errors.push(`free subscription is missing standard exit '${expectedName}'`);
+    } else if (proxy['dialer-proxy'] !== FREE_RELAY_GROUP) {
+      errors.push(`free subscription exit '${expectedName}' dials '${proxy['dialer-proxy']}' instead of '${FREE_RELAY_GROUP}'`);
+    }
+  }
+  console.log(JSON.stringify({
+    free_subscription: {
+      proxies: freeProxies.length,
+      standard_exits_attached: expectedStandard.length,
+      premium_leaked: leakedPremium.length,
+    },
+  }));
 }
 
 if (errors.length > 0) {

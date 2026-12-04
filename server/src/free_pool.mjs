@@ -168,6 +168,11 @@ export function normalizeFreePoolConfig(raw) {
   const screenLimit = Math.max(1, Math.floor(Number(raw.screen_limit) || FREE_POOL_DEFAULTS.screenLimit));
   const screenDeadlineMs = Math.max(30000, Number(raw.screen_deadline_ms) || FREE_POOL_DEFAULTS.screenDeadlineMs);
   const maxPerEgress = Math.max(1, Math.min(20, Number(raw.max_per_egress) || 1));
+  const cnProbeEnabled = raw.cn_probe_enabled !== false;
+  const cnRequireReachable = raw.cn_require_reachable !== false;
+  const cnProbeCount = Math.max(1, Math.min(5, Number(raw.cn_probe_count) || 2));
+  const cnMaxEndpoints = Math.max(1, Math.min(250, Number(raw.cn_max_endpoints) || 110));
+  const cnConcurrency = Math.max(1, Math.min(8, Number(raw.cn_concurrency) || 4));
   // Reasons that disqualify a node outright. The defaults mirror the
   // residential screening rules that are already proven in production:
   // datacenter ASN markers, proxy/VPN/Tor/CDN evidence and public proxy
@@ -208,6 +213,11 @@ export function normalizeFreePoolConfig(raw) {
     screenLimit,
     screenDeadlineMs,
     maxPerEgress,
+    cnProbeEnabled,
+    cnRequireReachable,
+    cnProbeCount,
+    cnMaxEndpoints,
+    cnConcurrency,
     excludeReasons,
     probeTargets,
   };
@@ -775,7 +785,13 @@ export async function probeFreePool(config, poolEntries, {
 export function selectFreePoolPublishable(probes, publishSize, config = {}) {
   const exclude = new Set(config.excludeReasons || DEFAULT_EXCLUDE_REASONS);
   const maxPerEgress = Math.max(1, Number(config.maxPerEgress) || 1);
+  const requireCnReachable = config.cnRequireReachable !== false;
   const passing = (probes || []).filter((probe) => probe?.ok && probe.egress_ip);
+  // Only enforce CN reachability filtering when at least one candidate actually
+  // received a mainland China probe verdict. If the external probing API is
+  // completely unreachable during a CI run, degrade to overseas results instead
+  // of wiping the entire free subscription.
+  const hasCnSignal = passing.some((probe) => probe.cn_probe?.checked === true);
   const ranked = passing
     .filter((probe) => {
       const reasons = probe.purity?.reasons || [];
@@ -785,15 +801,28 @@ export function selectFreePoolPublishable(probes, publishSize, config = {}) {
       // scoring rules and starves the published set: free feeds are hosted in
       // datacenters by nature, so almost every candidate carries such a
       // marker and the pool collapsed to a fraction of the publish target.
-      return !reasons.some((reason) => exclude.has(reason));
+      if (reasons.some((reason) => exclude.has(reason))) return false;
+      if (hasCnSignal) {
+        if (probe.cn_probe?.checked === true && probe.cn_probe?.reachable === false) return false;
+        if (requireCnReachable && probe.cn_probe?.reachable !== true) return false;
+      }
+      return true;
     })
     .sort((a, b) => {
+      const aCnRank = a.cn_probe?.reachable === true ? 1 : 0;
+      const bCnRank = b.cn_probe?.reachable === true ? 1 : 0;
+      if (aCnRank !== bCnRank) return bCnRank - aCnRank;
       const aScore = a.purity?.score ?? -1;
       const bScore = b.purity?.score ?? -1;
       if (aScore !== bScore) return bScore - aScore;
       const aConn = a.connectivity_score ?? 0;
       const bConn = b.connectivity_score ?? 0;
       if (aConn !== bConn) return bConn - aConn;
+      const aCnLat = a.cn_probe?.avg_latency_ms;
+      const bCnLat = b.cn_probe?.avg_latency_ms;
+      if (Number.isFinite(aCnLat) && Number.isFinite(bCnLat) && aCnLat !== bCnLat) {
+        return aCnLat - bCnLat;
+      }
       return (a.latency_ms || 0) - (b.latency_ms || 0);
     });
   const egressCounts = new Map();
@@ -829,7 +858,10 @@ export function selectFreePoolPublishable(probes, publishSize, config = {}) {
  * intentionally independent from the residential subscription: different
  * groups, different rules and its own node set.
  */
-export function buildFreePoolConfig(selected, { relayGroup = '免费节点-中转' } = {}) {
+export function buildFreePoolConfig(selected, {
+  relayGroup = '免费节点-中转',
+  standardExits = [],
+} = {}) {
   if (!Array.isArray(selected) || selected.length === 0) {
     throw new Error('Free node pool has no publishable node');
   }
@@ -857,11 +889,83 @@ export function buildFreePoolConfig(selected, { relayGroup = '免费节点-中�
   if (proxies.length === 0) throw new Error('Free node pool produced no proxy entries');
   const allNames = proxies.map((p) => p.name);
 
+  // Only standard-tier residential exits may ever be attached to the free
+  // subscription. Premium exits are strictly reserved for the private main
+  // subscription and are filtered out defensively even if passed in.
+  const eligibleStandard = (Array.isArray(standardExits) ? standardExits : []).filter((exit) => {
+    if (!exit || typeof exit !== 'object') return false;
+    if (String(exit.tier || '').trim().toLowerCase() !== 'standard') return false;
+    const port = Number(exit.port);
+    return Boolean(exit.id && exit.host && Number.isInteger(port) && port >= 1 && port <= 65535);
+  });
+
+  const homeByRegion = new Map();
+  for (const exit of eligibleStandard) {
+    const name = sanitizeName(`家宽-${exit.id}`);
+    if (seenNames.has(name)) continue;
+    seenNames.add(name);
+    const scheme = String(exit.scheme || 'http').trim().toLowerCase();
+    const proxy = {
+      name,
+      type: 'http',
+      server: String(exit.host).trim(),
+      port: Number(exit.port),
+      ...(exit.username ? { username: String(exit.username), password: String(exit.secret || exit.password || '') } : {}),
+      ...(scheme === 'https' ? { tls: true, 'skip-cert-verify': true } : {}),
+      'dialer-proxy': relayGroup,
+      udp: false,
+    };
+    proxies.push(proxy);
+    const cc = String(exit.region || 'XX').trim().toUpperCase();
+    if (!homeByRegion.has(cc)) homeByRegion.set(cc, []);
+    homeByRegion.get(cc).push(name);
+  }
+
+  const homeRegionGroups = [];
+  for (const [cc, members] of homeByRegion.entries()) {
+    homeRegionGroups.push({
+      name: sanitizeName(`家宽-${countryLabel(cc)}标准-自动`),
+      type: 'url-test',
+      lazy: false,
+      url: DELAY_TEST_URL,
+      interval: 300,
+      tolerance: 50,
+      proxies: members,
+    });
+  }
+
+  let standardTopName = null;
+  const homeExtraGroups = [];
+  if (homeRegionGroups.length > 1) {
+    standardTopName = '家宽-标准-自动';
+    homeExtraGroups.push({
+      name: standardTopName,
+      type: 'url-test',
+      lazy: false,
+      url: DELAY_TEST_URL,
+      interval: 300,
+      tolerance: 50,
+      proxies: homeRegionGroups.map((g) => g.name),
+    });
+    homeExtraGroups.push(...homeRegionGroups);
+  } else if (homeRegionGroups.length === 1) {
+    standardTopName = homeRegionGroups[0].name;
+    homeExtraGroups.push(homeRegionGroups[0]);
+  }
+
+  const selectorProxies = [
+    ...(standardTopName ? [standardTopName] : []),
+    '免费节点-自动选择',
+    '免费节点-故障转移',
+    ...(homeRegionGroups.length > 1 ? homeRegionGroups.map((g) => g.name) : []),
+    ...allNames,
+  ];
+
   const proxyGroups = [
     {
       name: '免费节点选择',
       type: 'select',
-      proxies: ['免费节点-自动选择', '免费节点-故障转移', ...allNames],
+      proxies: selectorProxies,
     },
     {
       name: '免费节点-自动选择',
@@ -880,9 +984,13 @@ export function buildFreePoolConfig(selected, { relayGroup = '免费节点-中�
     },
     {
       name: relayGroup,
-      type: 'select',
-      proxies: ['免费节点选择', ...allNames],
+      type: 'url-test', lazy: false,
+      url: DELAY_TEST_URL,
+      interval: 300,
+      tolerance: 50,
+      proxies: [...allNames],
     },
+    ...homeExtraGroups,
     {
       name: '国内直连',
       type: 'select',
@@ -955,6 +1063,8 @@ export function summarizeFreePool(config, candidates, probes, selected) {
       purity_reasons: probe.purity?.reasons || [],
       latency_ms: probe.latency_ms ?? null,
       delay_ms: probe.delay_ms ?? null,
+      cn_reachable: probe.cn_probe?.reachable ?? null,
+      cn_latency_ms: probe.cn_probe?.avg_latency_ms ?? null,
     })),
   };
 }

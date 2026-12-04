@@ -472,6 +472,12 @@ function eligibleExits(config, probes) {
   return [...premium, ...standard];
 }
 
+export function selectEligibleStandardExits(config, probes) {
+  const normalized = config?.enabled ? config : normalizeResidentialConfig(config);
+  if (!normalized) return [];
+  return eligibleExits(normalized, probes).filter((exit) => exit.tier === 'standard');
+}
+
 function buildTierPlan(exits, tier) {
   const tierExits = exits.filter((exit) => exit.tier === tier);
   if (tierExits.length === 0) return null;

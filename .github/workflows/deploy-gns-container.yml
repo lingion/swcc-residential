@@ -60,9 +60,10 @@ jobs:
           set -euo pipefail
           mkdir -p data/ip-intel
           fetch_file() {
-            url="$1"
-            output="$2"
-            accept="$3"
+            local url="$1"
+            local output="$2"
+            local accept="$3"
+            local attempt
             for attempt in 1 2 3 4; do
               if curl -fL --silent --show-error \
                 --connect-timeout 20 --max-time 180 \
@@ -80,18 +81,26 @@ jobs:
             return 1
           }
           fetch_checked() {
-            url="$1"
-            output="$2"
-            sha256="$3"
+            local url="$1"
+            local output="$2"
+            local sha256="$3"
             fetch_file "$url" "$output" 'application/octet-stream'
             printf '%s  %s\n' "$sha256" "$output" | sha256sum -c -
           }
           fetch_latest_release_asset() {
-            repo="$1"
-            asset_name="$2"
-            output="$3"
-            fallback_url="$4"
-            fallback_sha256="$5"
+            local repo="$1"
+            local asset_name="$2"
+            local output="$3"
+            local fallback_url="$4"
+            local fallback_sha256="$5"
+            local metadata
+            local latest_url
+            local asset_json
+            local tag_name
+            local asset_id
+            local digest
+            local expected_sha256
+            local asset_url
             metadata="$(mktemp)"
             latest_url="https://api.github.com/repos/${repo}/releases/latest"
             if fetch_file "$latest_url" "$metadata" 'application/vnd.github+json'; then

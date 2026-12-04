@@ -145,24 +145,103 @@ test('Mihomo builds premium/standard tier groups, nested region auto-selection, 
   assert.deepEqual(byName('家宽-英国标准-自动').proxies, ['家宽-gb-01']);
   assert.deepEqual(byName('家宽-标准-自动').proxies.sort(), ['家宽-日本标准-自动', '家宽-英国标准-自动'].sort());
 
-  // Premium-only service: pool = premium top, then legacy members.
+  // Premium-only service: pool contains only the premium residential tier.
   assert.equal(byName('GPT').proxies[0], '家宽-GPT-保底');
-  assert.deepEqual(byName('家宽-GPT-保底').proxies.slice(0, 2), ['家宽-美国高级-自动', 'GPT-严选自动']);
+  assert.deepEqual(byName('家宽-GPT-保底').proxies, ['家宽-美国高级-自动']);
   assert.equal(byName('家宽-GPT-保底')['expected-status'], '401');
   assert.equal(byName('家宽-GPT-保底').lazy, false);
 
-  // Standard-only service: pool = standard top (multi-region wrapper), then legacy members.
+  // Standard-only service: pool contains only the standard residential tier.
   assert.equal(byName('Google').proxies[0], '家宽-Google-保底');
-  assert.deepEqual(byName('家宽-Google-保底').proxies.slice(0, 2), ['家宽-标准-自动', 'Google-严选自动']);
+  assert.deepEqual(byName('家宽-Google-保底').proxies, ['家宽-标准-自动']);
 
   // Linux.do is a premium service with its own dedicated group.
   assert.equal(byName('Linux.do').proxies[0], '家宽-Linux.do-保底');
-  assert.deepEqual(byName('家宽-Linux.do-保底').proxies.slice(0, 2), ['家宽-美国高级-自动', '节点选择']);
+  assert.deepEqual(byName('家宽-Linux.do-保底').proxies, ['家宽-美国高级-自动']);
 
   assert.deepEqual(ConfigValidator.validateStructure(output), []);
 });
 
-test('A service assigned to both tiers gets premium first, then standard, then legacy', () => {
+test('Mihomo keeps every residential-backed service fail-closed to home exits', () => {
+  const config = GroupBuilder.buildFromProbedNodes([probedNode()]);
+  const serviceNames = [
+    'AntiGravity',
+    'Gemini',
+    'Google',
+    'Claude',
+    'GPT',
+    '微软',
+    'Apple',
+    'FCM',
+    'AI-Other',
+    'YouTube',
+    'Telegram',
+    'GitHub',
+    'Meta',
+    'Linux.do',
+  ];
+  const output = applyMihomoResidential(config, {
+    residential: residentialConfig({
+      premium: premiumExits,
+      standard: [],
+      premiumServices: serviceNames,
+      standardServices: [],
+    }),
+    probes: allPassed(premiumExits),
+  });
+
+  const baseProxyNames = new Set(config.proxies.map((proxy) => proxy.name));
+  const baseGroupNames = new Set(config['proxy-groups'].map((group) => group.name));
+  for (const service of serviceNames) {
+    const top = output['proxy-groups'].find((group) => group.name === service);
+    assert.ok(top, `${service} group must exist`);
+    const fallbackName = `家宽-${service}-保底`;
+    assert.equal(top.proxies[0], fallbackName, `${service} must enter through its home wrapper`);
+
+    const fallback = output['proxy-groups'].find((group) => group.name === fallbackName);
+    assert.ok(fallback, `${service} home wrapper must exist`);
+    assert.ok(fallback.proxies.length > 0, `${service} home wrapper must not be empty`);
+    assert.ok(
+      fallback.proxies.every((member) => member.startsWith('家宽-')),
+      `${service} home wrapper must not fall back to native nodes: ${fallback.proxies.join(', ')}`,
+    );
+    assert.ok(
+      fallback.proxies.every((member) => !baseProxyNames.has(member) && !baseGroupNames.has(member)),
+      `${service} home wrapper contains a pre-residential member`,
+    );
+  }
+  assert.deepEqual(ConfigValidator.validateStructure(output), []);
+});
+
+test('Mihomo routes all Antigravity auxiliary hosts before broad Google and FCM rules', () => {
+  const config = GroupBuilder.buildFromProbedNodes([probedNode()]);
+  const output = applyMihomoResidential(config, {
+    residential: residentialConfig({
+      premiumServices: ['AntiGravity', 'Gemini'],
+      standardServices: [],
+    }),
+    probes: allPassed(premiumExits),
+  });
+  const auxiliaryHosts = [
+    'daily-cloudcode-pa.googleapis.com',
+    'aicode.googleapis.com',
+    'jetski-webchannel.googleapis.com',
+    'optimizationguide-pa.googleapis.com',
+    'signaler-pa.clients6.google.com',
+  ];
+  const broadGoogleIndex = output.rules.indexOf('GEOSITE,google,Google');
+  const fcmIndex = output.rules.indexOf('GEOSITE,googlefcm,FCM');
+  for (const host of auxiliaryHosts) {
+    const ruleIndex = output.rules.findIndex((rule) => rule.includes(`,${host},`));
+    assert.ok(ruleIndex >= 0, `${host} must have an explicit residential service rule`);
+    assert.ok(ruleIndex < broadGoogleIndex, `${host} rule must precede broad Google`);
+    assert.ok(ruleIndex < fcmIndex, `${host} rule must precede FCM`);
+    assert.match(output.rules[ruleIndex], /,(AntiGravity|Gemini)$/);
+  }
+  assert.deepEqual(ConfigValidator.validateStructure(output), []);
+});
+
+test('A service assigned to both tiers gets premium first, then standard', () => {
   const config = GroupBuilder.buildFromProbedNodes([probedNode()]);
   const output = applyMihomoResidential(config, {
     residential: residentialConfig({
@@ -172,28 +251,35 @@ test('A service assigned to both tiers gets premium first, then standard, then l
     probes: allPassed([...premiumExits, ...standardExits]),
   });
   const byName = (name) => output['proxy-groups'].find((group) => group.name === name);
-  assert.deepEqual(byName('家宽-Claude-保底').proxies.slice(0, 3), ['家宽-美国高级-自动', '家宽-标准-自动', 'Claude-严选自动']);
+  assert.deepEqual(byName('家宽-Claude-保底').proxies, ['家宽-美国高级-自动', '家宽-标准-自动']);
   assert.deepEqual(ConfigValidator.validateStructure(output), []);
 });
 
-test('Mihomo leaves every group untouched when every home probe fails (native nodes direct)', () => {
+test('Mihomo rejects every configured service when every home probe fails', () => {
   const config = GroupBuilder.buildFromProbedNodes([probedNode()]);
-  const before = structuredClone(config['proxy-groups']);
   const failed = [...premiumExits, ...standardExits].map((e) => ({ id: e.id, ok: false, error: 'timeout' }));
   const output = applyMihomoResidential(config, {
     residential: residentialConfig(),
     probes: failed,
   });
 
-  assert.deepEqual(output['proxy-groups'], before);
+  for (const service of [
+    'AntiGravity', 'Gemini', 'Google', 'Claude', 'GPT', '微软', 'Apple',
+    'AI-Other', 'YouTube', 'Telegram', 'GitHub', 'Linux.do', '漏网之鱼',
+  ]) {
+    assert.deepEqual(
+      output['proxy-groups'].find((group) => group.name === service)?.proxies,
+      ['REJECT'],
+      `${service} must fail closed when no home exit is available`,
+    );
+  }
   assert.ok(!output.proxies.some((proxy) => proxy.name.startsWith('家宽-')));
   assert.ok(!output['proxy-groups'].some((group) => group.name.startsWith('家宽-')));
   assert.deepEqual(ConfigValidator.validateStructure(output), []);
 });
 
-test('Mihomo skips a service whose only assigned tier has no passing exits', () => {
+test('Mihomo rejects a service whose only assigned tier has no passing exits', () => {
   const config = GroupBuilder.buildFromProbedNodes([probedNode()]);
-  const beforeGoogle = structuredClone(config['proxy-groups'].find((group) => group.name === 'Google'));
   const probes = [
     ...allPassed(premiumExits),
     ...standardExits.map((e) => ({ id: e.id, ok: false, error: 'timeout' })),
@@ -201,7 +287,7 @@ test('Mihomo skips a service whose only assigned tier has no passing exits', () 
   const output = applyMihomoResidential(config, { residential: residentialConfig(), probes });
 
   const byName = (name) => output['proxy-groups'].find((group) => group.name === name);
-  assert.deepEqual(byName('Google'), beforeGoogle, 'standard-only service must stay on legacy when standard tier is dead');
+  assert.deepEqual(byName('Google').proxies, ['REJECT'], 'standard-only service must fail closed when standard tier is dead');
   assert.ok(!output['proxy-groups'].some((group) => group.name.startsWith('家宽-标准')));
   assert.equal(byName('GPT').proxies[0], '家宽-GPT-保底', 'premium service still gets its pool');
   assert.deepEqual(ConfigValidator.validateStructure(output), []);
@@ -224,9 +310,9 @@ test('sing-box mirrors the tier/region nesting and per-service fallback', () => 
   assert.deepEqual(byTag('家宽-标准-自动').outbounds.sort(), ['家宽-日本标准-自动', '家宽-英国标准-自动'].sort());
 
   assert.equal(byTag('GPT').default, '家宽-GPT-保底');
-  assert.deepEqual(byTag('家宽-GPT-保底').outbounds.slice(0, 2), ['家宽-美国高级-自动', 'GPT-严选自动']);
+  assert.deepEqual(byTag('家宽-GPT-保底').outbounds, ['家宽-美国高级-自动']);
   assert.equal(byTag('Google').default, '家宽-Google-保底');
-  assert.deepEqual(byTag('家宽-Google-保底').outbounds.slice(0, 2), ['家宽-标准-自动', 'Google-严选自动']);
+  assert.deepEqual(byTag('家宽-Google-保底').outbounds, ['家宽-标准-自动']);
   assert.equal(byTag('Linux.do').default, '家宽-Linux.do-保底');
   assert.deepEqual(ConfigValidator.validateSingBoxStructure(output), []);
 });
@@ -256,6 +342,63 @@ test('sing-box rebuilds an empty hard pool route around the home fallback', () =
   const rule = output.route.rules.find((item) => (item.domain_suffix || []).includes('cloudaicompanion.googleapis.com'));
   assert.equal(rule.outbound, 'AntiGravity');
   assert.equal(rule.action, undefined);
+  assert.deepEqual(ConfigValidator.validateSingBoxStructure(output), []);
+});
+
+test('sing-box rejects configured service routes when home exits are unavailable', () => {
+  const config = SingBoxBuilder.buildFromProbedNodes([probedNode()]);
+  const failed = [...premiumExits, ...standardExits].map((e) => ({ id: e.id, ok: false, error: 'timeout' }));
+  const output = applySingBoxResidential(config, {
+    residential: residentialConfig(),
+    probes: failed,
+  });
+
+  const routeMatches = [
+    ['AntiGravity', (rule) => (rule.domain_suffix || []).includes('cloudaicompanion.googleapis.com')],
+    ['Gemini', (rule) => (rule.domain || []).includes('gemini.google.com')],
+    ['Google', (rule) => (rule.rule_set || []).includes('geosite-google')],
+    ['Claude', (rule) => (rule.domain || []).includes('api.anthropic.com')],
+    ['GPT', (rule) => (rule.rule_set || []).includes('geosite-openai')],
+    ['Linux.do', (rule) => (rule.domain_suffix || []).includes('linux.do')],
+  ];
+  for (const [service, matches] of routeMatches) {
+    const rule = output.route.rules.find(matches);
+    assert.ok(rule, `${service} must retain a route when no home exit is available`);
+    assert.equal(rule.action, 'reject', `${service} must fail closed when no home exit is available`);
+    assert.equal(rule.outbound, undefined, `${service} must not retain a normal outbound`);
+  }
+  assert.ok(
+    !output.route.rules.some((rule) => rule.outbound === 'AntiGravity'),
+    'AntiGravity must not retain a normal outbound when all home exits fail',
+  );
+  assert.deepEqual(ConfigValidator.validateSingBoxStructure(output), []);
+});
+
+test('sing-box routes Antigravity auxiliary hosts to the residential service before broad Google and FCM', () => {
+  const config = SingBoxBuilder.buildFromProbedNodes([probedNode()]);
+  const output = applySingBoxResidential(config, {
+    residential: residentialConfig({
+      premiumServices: ['AntiGravity'],
+      standardServices: [],
+    }),
+    probes: allPassed(premiumExits),
+  });
+  const auxiliaryHosts = [
+    'daily-cloudcode-pa.googleapis.com',
+    'aicode.googleapis.com',
+    'jetski-webchannel.googleapis.com',
+    'optimizationguide-pa.googleapis.com',
+    'signaler-pa.clients6.google.com',
+  ];
+  const broadGoogleIndex = output.route.rules.findIndex((rule) => (rule.rule_set || []).includes('geosite-google'));
+  const fcmIndex = output.route.rules.findIndex((rule) => (rule.rule_set || []).includes('geosite-googlefcm'));
+  for (const host of auxiliaryHosts) {
+    const ruleIndex = output.route.rules.findIndex((rule) => (rule.domain_suffix || []).includes(host));
+    assert.ok(ruleIndex >= 0, `${host} must have an explicit residential service rule`);
+    assert.equal(output.route.rules[ruleIndex].outbound, 'AntiGravity');
+    assert.ok(ruleIndex < broadGoogleIndex, `${host} rule must precede broad Google`);
+    assert.ok(ruleIndex < fcmIndex, `${host} rule must precede FCM`);
+  }
   assert.deepEqual(ConfigValidator.validateSingBoxStructure(output), []);
 });
 

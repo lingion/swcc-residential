@@ -169,6 +169,10 @@ function serviceRuleMatches(service, rule) {
       'cloudcode-pa.googleapis.com',
       'daily-cloudcode-pa.googleapis.com',
       'aisandbox-pa.googleapis.com',
+      'aicode.googleapis.com',
+      'jetski-webchannel.googleapis.com',
+      'optimizationguide-pa.googleapis.com',
+      'signaler-pa.clients6.google.com',
     ]) || has('domain_keyword', ['cloudaicompanion', 'cloudcode', 'antigravity']);
   }
   if (service === 'Gemini') {
@@ -573,7 +577,16 @@ export function applyMihomoResidential(config, { residential, probes = null, rel
   if (!normalized) return config;
 
   const exits = eligibleExits(normalized, probes);
-  if (exits.length === 0) return config;
+  if (exits.length === 0) {
+    if (!Array.isArray(probes)) return config;
+    const output = structuredClone(config);
+    const configuredServices = unique([...normalized.premiumServices, ...normalized.standardServices]);
+    for (const service of configuredServices) {
+      const top = output['proxy-groups'].find((group) => group.name === service);
+      if (top) top.proxies = ['REJECT'];
+    }
+    return output;
+  }
 
   const output = structuredClone(config);
   const existingProxyNames = new Set(output.proxies.map((proxy) => proxy.name));
@@ -701,10 +714,12 @@ export function applyMihomoResidential(config, { residential, probes = null, rel
     const pool = [];
     if (normalized.premiumServices.includes(service) && tierTopNames.premium) pool.push(tierTopNames.premium);
     if (normalized.standardServices.includes(service) && tierTopNames.standard) pool.push(tierTopNames.standard);
-    if (pool.length === 0) continue;
+    if (pool.length === 0) {
+      top.proxies = ['REJECT'];
+      continue;
+    }
 
     const fallbackName = sanitizeName(`家宽-${service}-保底`);
-    const legacyMembers = (top.proxies || []).filter((name) => name !== fallbackName && !pool.includes(name));
     const health = serviceHealth(service);
     const fallbackGroup = {
       name: fallbackName,
@@ -714,11 +729,11 @@ export function applyMihomoResidential(config, { residential, probes = null, rel
       ...(health.expectedStatus ? { 'expected-status': health.expectedStatus } : {}),
       interval: 300,
       tolerance: 50,
-      proxies: unique([...pool, ...legacyMembers]),
+      proxies: unique(pool),
     };
 
     output['proxy-groups'].push(fallbackGroup);
-    top.proxies = unique([fallbackName, ...(top.proxies || []).filter((name) => name !== fallbackName)]);
+    top.proxies = [fallbackName];
   }
 
   return output;
@@ -729,7 +744,20 @@ export function applySingBoxResidential(config, { residential, probes = null, re
   if (!normalized) return config;
 
   const exits = eligibleExits(normalized, probes);
-  if (exits.length === 0) return config;
+  if (exits.length === 0) {
+    if (!Array.isArray(probes)) return config;
+    const output = structuredClone(config);
+    const configuredServices = unique([...normalized.premiumServices, ...normalized.standardServices]);
+    for (const service of configuredServices) {
+      for (const rule of output.route?.rules || []) {
+        if (rule.outbound === service || (rule.action === 'reject' && serviceRuleMatches(service, rule))) {
+          delete rule.outbound;
+          rule.action = 'reject';
+        }
+      }
+    }
+    return output;
+  }
 
   const output = structuredClone(config);
   const tags = new Set(output.outbounds.map((outbound) => outbound.tag));
@@ -850,24 +878,31 @@ export function applySingBoxResidential(config, { residential, probes = null, re
     const pool = [];
     if (normalized.premiumServices.includes(service) && tierTopTags.premium) pool.push(tierTopTags.premium);
     if (normalized.standardServices.includes(service) && tierTopTags.standard) pool.push(tierTopTags.standard);
-    if (pool.length === 0) continue;
+    if (pool.length === 0) {
+      for (const rule of output.route?.rules || []) {
+        if (rule.outbound === service || (rule.action === 'reject' && serviceRuleMatches(service, rule))) {
+          delete rule.outbound;
+          rule.action = 'reject';
+        }
+      }
+      continue;
+    }
 
     const fallbackTag = sanitizeName(`家宽-${service}-保底`);
     const top = output.outbounds.find((outbound) => outbound.tag === service);
 
     if (top) {
-      const legacyMembers = (top.outbounds || []).filter((tag) => tag !== fallbackTag && !pool.includes(tag));
       const fallbackGroup = {
         type: 'urltest',
         tag: fallbackTag,
-        outbounds: unique([...pool, ...legacyMembers]),
+        outbounds: unique(pool),
         url: NEUTRAL_HEALTH_URL,
         interval: '5m',
         idle_timeout: '5m',
         tolerance: 50,
       };
       output.outbounds.push(fallbackGroup);
-      top.outbounds = unique([fallbackTag, ...(top.outbounds || []).filter((t) => t !== fallbackTag)]);
+      top.outbounds = [fallbackTag];
       top.default = fallbackTag;
       continue;
     }

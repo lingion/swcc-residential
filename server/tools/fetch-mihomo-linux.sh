@@ -10,7 +10,7 @@ dest="$bin_dir/mihomo-linux-amd64-v1-v1.19.34.gz"
 binary="$bin_dir/mihomo"
 
 mkdir -p "$bin_dir"
-/usr/bin/curl -fL --connect-timeout 20 --max-time 180 -o "$dest.tmp" "$url"
+/usr/bin/curl -fL --connect-timeout 20 --max-time 180 --retry 3 --retry-delay 2 -o "$dest.tmp" "$url"
 if command -v sha256sum >/dev/null 2>&1; then
   printf '%s  %s\n' "$expected" "$dest.tmp" | sha256sum -c -
 else

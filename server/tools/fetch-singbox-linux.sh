@@ -10,7 +10,7 @@ bin_dir="$script_dir/../bin"
 archive="$bin_dir/sing-box-${version}-linux-amd64.tar.gz"
 
 mkdir -p "$bin_dir"
-/usr/bin/curl -fL --connect-timeout 20 --max-time 180 -o "$archive.tmp" "$url"
+/usr/bin/curl -fL --connect-timeout 20 --max-time 180 --retry 3 --retry-delay 2 -o "$archive.tmp" "$url"
 if command -v sha256sum >/dev/null 2>&1; then
   printf '%s  %s\n' "$expected" "$archive.tmp" | sha256sum -c -
 else

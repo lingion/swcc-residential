@@ -622,8 +622,8 @@ export function applyMihomoResidential(config, { residential, probes = null, rel
       type: 'url-test',
       lazy: false,
       url: NEUTRAL_HEALTH_URL,
-      interval: 300,
-      tolerance: 50,
+      interval: 600,
+      tolerance: 150,
       proxies: relayMembers,
     };
     const anchor = output['proxy-groups'].findIndex((group) => group.name === '自动选择');
@@ -648,8 +648,8 @@ export function applyMihomoResidential(config, { residential, probes = null, rel
       type: 'url-test',
       lazy: false,
       url: NEUTRAL_HEALTH_URL,
-      interval: 300,
-      tolerance: 50,
+      interval: 600,
+      tolerance: 150,
       proxies: premiumMembers,
     });
     groupNames.add(normalized.premiumRelayGroup);
@@ -690,8 +690,8 @@ export function applyMihomoResidential(config, { residential, probes = null, rel
           type: 'url-test',
           lazy: false,
           url: NEUTRAL_HEALTH_URL,
-          interval: 300,
-          tolerance: 50,
+          interval: 600,
+          tolerance: 250,
           proxies: members,
         });
         groupNames.add(region.groupName);
@@ -703,8 +703,8 @@ export function applyMihomoResidential(config, { residential, probes = null, rel
         type: 'url-test',
         lazy: false,
         url: NEUTRAL_HEALTH_URL,
-        interval: 300,
-        tolerance: 50,
+        interval: 600,
+        tolerance: 250,
         proxies: plan.regions.map((r) => r.groupName),
       });
       groupNames.add(plan.topName);
@@ -733,8 +733,8 @@ export function applyMihomoResidential(config, { residential, probes = null, rel
       lazy: false,
       url: health.url,
       ...(health.expectedStatus ? { 'expected-status': health.expectedStatus } : {}),
-      interval: 300,
-      tolerance: 50,
+      interval: 600,
+      tolerance: 250,
       proxies: unique(pool),
     };
 
@@ -796,9 +796,9 @@ export function applySingBoxResidential(config, { residential, probes = null, re
       tag: normalized.relayGroup,
       outbounds: relayMembers,
       url: NEUTRAL_HEALTH_URL,
-      interval: '5m',
-      idle_timeout: '5m',
-      tolerance: 50,
+      interval: '10m',
+      idle_timeout: '10m',
+      tolerance: 150,
     };
     const anchor = output.outbounds.findIndex((outbound) => outbound.tag === '自动选择');
     output.outbounds.splice(anchor >= 0 ? anchor + 1 : 0, 0, relayGroup);
@@ -818,9 +818,9 @@ export function applySingBoxResidential(config, { residential, probes = null, re
       tag: normalized.premiumRelayGroup,
       outbounds: premiumMembers,
       url: NEUTRAL_HEALTH_URL,
-      interval: '5m',
-      idle_timeout: '5m',
-      tolerance: 50,
+      interval: '10m',
+      idle_timeout: '10m',
+      tolerance: 150,
     });
     groups.add(normalized.premiumRelayGroup);
   }
@@ -857,9 +857,9 @@ export function applySingBoxResidential(config, { residential, probes = null, re
           tag: region.groupName,
           outbounds: members,
           url: NEUTRAL_HEALTH_URL,
-          interval: '5m',
-          idle_timeout: '5m',
-          tolerance: 50,
+          interval: '10m',
+          idle_timeout: '10m',
+          tolerance: 250,
         });
         groups.add(region.groupName);
       }
@@ -870,9 +870,9 @@ export function applySingBoxResidential(config, { residential, probes = null, re
         tag: plan.topName,
         outbounds: plan.regions.map((r) => r.groupName),
         url: NEUTRAL_HEALTH_URL,
-        interval: '5m',
-        idle_timeout: '5m',
-        tolerance: 50,
+        interval: '10m',
+        idle_timeout: '10m',
+        tolerance: 250,
       });
       groups.add(plan.topName);
     }
@@ -903,9 +903,9 @@ export function applySingBoxResidential(config, { residential, probes = null, re
         tag: fallbackTag,
         outbounds: unique(pool),
         url: NEUTRAL_HEALTH_URL,
-        interval: '5m',
-        idle_timeout: '5m',
-        tolerance: 50,
+        interval: '10m',
+        idle_timeout: '10m',
+        tolerance: 250,
       };
       output.outbounds.push(fallbackGroup);
       top.outbounds = [fallbackTag];
@@ -918,9 +918,9 @@ export function applySingBoxResidential(config, { residential, probes = null, re
       tag: fallbackTag,
       outbounds: [...pool],
       url: NEUTRAL_HEALTH_URL,
-      interval: '5m',
-      idle_timeout: '5m',
-      tolerance: 50,
+      interval: '10m',
+      idle_timeout: '10m',
+      tolerance: 250,
     };
     const selector = {
       type: 'selector',

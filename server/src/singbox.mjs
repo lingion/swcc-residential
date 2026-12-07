@@ -580,6 +580,9 @@ export class SingBoxBuilder {
     rules.push(
       { rule_set: ['geosite-category-ads-all'], action: 'reject' },
       { ip_is_private: true, outbound: '国内直连' },
+      // International WorkBuddy / CodeBuddy (.ai) domains resolve to Tencent
+      // overseas CDN IPs that stale GeoIP/Geosite CN databases can misclassify as CN.
+      { domain_suffix: ['workbuddy.ai', 'codebuddy.ai'], outbound: 'AI-Other' },
       { rule_set: ['geosite-cn'], outbound: '国内直连' },
 
       // 1. AntiGravity (fail-closed to reject when empty)

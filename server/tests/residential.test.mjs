@@ -445,6 +445,40 @@ test('Meta gets a dedicated group and rules in both kernels', () => {
   assert.ok(sbMetaIdx < sbGoogleIdx, 'sing-box Meta rule must precede geosite-google');
 });
 
+test('WorkBuddy and CodeBuddy international .ai domains route to AI-Other before CN rules in both kernels', () => {
+  const mihomo = GroupBuilder.buildFromProbedNodes([probedNode()]);
+  const wbIdx = mihomo.rules.indexOf('DOMAIN-SUFFIX,workbuddy.ai,AI-Other');
+  const cbIdx = mihomo.rules.indexOf('DOMAIN-SUFFIX,codebuddy.ai,AI-Other');
+  const cnGeositeIdx = mihomo.rules.indexOf('GEOSITE,cn,国内直连');
+  const cnGeoipIdx = mihomo.rules.indexOf('GEOIP,CN,国内直连');
+  assert.ok(wbIdx >= 0, 'mihomo must route workbuddy.ai to AI-Other');
+  assert.ok(cbIdx >= 0, 'mihomo must route codebuddy.ai to AI-Other');
+  assert.ok(wbIdx < cnGeositeIdx && cbIdx < cnGeositeIdx, 'mihomo .ai rules must precede GEOSITE,cn');
+  assert.ok(wbIdx < cnGeoipIdx && cbIdx < cnGeoipIdx, 'mihomo .ai rules must precede GEOIP,CN');
+  assert.equal(mihomo.rules.some((rule) => rule.includes('workbuddy.cn')), false);
+  assert.deepEqual(ConfigValidator.validateStructure(mihomo), []);
+
+  const singBox = SingBoxBuilder.buildFromProbedNodes([probedNode()]);
+  const sbRuleIdx = singBox.route.rules.findIndex(
+    (rule) => (rule.domain_suffix || []).includes('workbuddy.ai') && (rule.domain_suffix || []).includes('codebuddy.ai'),
+  );
+  const sbCnGeositeIdx = singBox.route.rules.findIndex((rule) => (rule.rule_set || []).includes('geosite-cn'));
+  const sbCnGeoipIdx = singBox.route.rules.findIndex((rule) => (rule.rule_set || []).includes('geoip-cn'));
+  assert.ok(sbRuleIdx >= 0, 'sing-box must route workbuddy.ai and codebuddy.ai');
+  assert.equal(singBox.route.rules[sbRuleIdx].outbound, 'AI-Other');
+  assert.ok(sbRuleIdx < sbCnGeositeIdx, 'sing-box .ai rule must precede geosite-cn');
+  assert.ok(sbRuleIdx < sbCnGeoipIdx, 'sing-box .ai rule must precede geoip-cn');
+  assert.deepEqual(ConfigValidator.validateSingBoxStructure(singBox), []);
+
+  const failedSingBox = applySingBoxResidential(singBox, {
+    residential: residentialConfig({ standardServices: ['AI-Other'] }),
+    probes: [...premiumExits, ...standardExits].map((e) => ({ id: e.id, ok: false, error: 'timeout' })),
+  });
+  const failedRule = failedSingBox.route.rules[sbRuleIdx];
+  assert.equal(failedRule.action, 'reject');
+  assert.equal(failedRule.outbound, undefined);
+});
+
 test('Premium exits dial through the dedicated premium relay group, not the generic relay', () => {
   const config = normalizeResidentialConfig({
     exits: [...premiumExits, ...standardExits],

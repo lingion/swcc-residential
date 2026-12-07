@@ -195,6 +195,9 @@ function serviceRuleMatches(service, rule) {
   if (service === 'Linux.do') {
     return has('domain_suffix', ['linux.do']);
   }
+  if (service === 'AI-Other') {
+    return has('domain_suffix', ['workbuddy.ai', 'codebuddy.ai']);
+  }
   return false;
 }
 

@@ -412,6 +412,13 @@ export class GroupBuilder {
       'IP-CIDR,192.168.0.0/16,国内直连',
       'IP-CIDR,10.0.0.0/8,国内直连',
       'GEOIP,LAN,国内直连,no-resolve',
+      // International WorkBuddy / CodeBuddy (.ai) domains resolve to Tencent
+      // EdgeOne / overseas CDN IPs (43.168/43.169/43.174) that stale GeoIP/Geosite
+      // CN databases can misclassify as mainland CN. Route them to AI-Other before
+      // CN rules while keeping mainland domains (workbuddy.cn, copilot.tencent.com)
+      // on GEOSITE,cn / DIRECT.
+      'DOMAIN-SUFFIX,workbuddy.ai,AI-Other',
+      'DOMAIN-SUFFIX,codebuddy.ai,AI-Other',
       'GEOSITE,cn,国内直连',
 
       // 1. Strictest: AntiGravity / Gemini Code Assist endpoints BEFORE Gemini & broad Google

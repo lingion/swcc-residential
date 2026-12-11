@@ -93,7 +93,16 @@ if (!freePool) {
     } else {
       throw new Error('The complete standard residential exit handoff is required');
     }
-    if (standardExits.length !== 34) throw new Error(`Expected all 34 standard residential exits, got ${standardExits.length}`);
+    const residentialConfig = loadResidentialConfig(
+      path.join(root, 'config/residential.json'),
+      process.env.GNS_RESIDENTIAL_JSON || ''
+    );
+    const configuredStandard = (residentialConfig?.exits || []).filter((exit) => exit.tier === 'standard');
+    const handoffIds = new Set(standardExits.map((exit) => exit.id));
+    if (configuredStandard.length === 0 || standardExits.length !== configuredStandard.length
+      || configuredStandard.some((exit) => !handoffIds.has(exit.id))) {
+      throw new Error(`The complete standard residential inventory is required: handoff ${standardExits.length} vs configured ${configuredStandard.length}`);
+    }
     summary.residential_standard_exits = standardExits.map((exit) => exit.id);
 
     const freeConfig = buildFreePoolConfig(selected, { standardExits });

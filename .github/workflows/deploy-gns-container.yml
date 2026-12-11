@@ -229,6 +229,8 @@ jobs:
 
       - name: Verify generated artifacts
         working-directory: server
+        env:
+          GNS_RESIDENTIAL_JSON: ${{ secrets.GNS_RESIDENTIAL_JSON }}
         run: node scripts/verify-artifacts.mjs
 
       - name: Deploy edge Worker

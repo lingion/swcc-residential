@@ -16,16 +16,29 @@ test('Cloud verification is scheduled on GitHub Ubuntu without a phone runner', 
   assert.doesNotMatch(source, /swcc-huawei|SWCC_ANDROID|\badb\b|flclash/i);
 });
 
-test('Artifact verification locks the 80-100 relay floor and all 34 standard exits', () => {
+test('Artifact verification locks the 80-100 relay floor and the complete standard inventory', () => {
   const verify = fs.readFileSync(path.resolve(here, '../scripts/verify-artifacts.mjs'), 'utf8');
   assert.match(verify, /SWCC_CLOUD_MIN_PUBLISH \|\| 80/);
   assert.match(verify, /published < minPublish \|\| freeStatus\.published > 100/);
   assert.match(verify, /members\.length < minPublish \|\| members\.length > 100/);
   assert.match(verify, /new Set\(members\)\.size !== members\.length/);
-  assert.match(verify, /expectedStandard\.length !== 34/);
+  assert.doesNotMatch(verify, /expectedStandard\.length !== 34/);
+  assert.match(verify, /loadResidentialConfig/);
+  assert.match(verify, /GNS_RESIDENTIAL_JSON/);
+  assert.match(verify, /expectedStandard\.length !== configuredStandard\.length/);
+  assert.match(verify, /missingStandard/);
   const generate = fs.readFileSync(path.resolve(here, '../scripts/generate-free-once.mjs'), 'utf8');
   assert.match(generate, /requireFinalCloudPass\(verification, candidateArtifact\.candidates, minPublish\)/);
   assert.match(generate, /const selected = enriched/);
+  assert.doesNotMatch(generate, /standardExits\.length !== 34/);
+  assert.match(generate, /loadResidentialConfig\(\s*path\.join\(root, 'config\/residential\.json'\),\s*process\.env\.GNS_RESIDENTIAL_JSON \|\| ''\s*\)/);
+  assert.match(generate, /standardExits\.length !== configuredStandard\.length/);
+});
+
+test('Artifact verification step receives the residential inventory truth source', () => {
+  const step = workflow.jobs.deploy.steps.find((item) => item?.name === 'Verify generated artifacts');
+  assert.ok(step, 'verify artifacts step must exist');
+  assert.equal(step.env?.GNS_RESIDENTIAL_JSON, '${{ secrets.GNS_RESIDENTIAL_JSON }}');
 });
 
 test('Main subscription exports the complete standard residential inventory to the free pool', () => {

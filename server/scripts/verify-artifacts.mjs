@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
+import { loadResidentialConfig } from '../src/residential.mjs';
 
 /**
  * Asserts the published artifacts maintain strict token/pool isolation:
@@ -164,8 +165,19 @@ if (freeYaml) {
   }
 
   // When standard exits were exported, verify they are attached via FREE_RELAY_GROUP.
+  // The expected inventory is the complete configured standard tier, not a
+  // hardcoded snapshot count: the handoff must carry every configured exit.
   const expectedStandard = Array.isArray(standardHandoff?.exits) ? standardHandoff.exits : [];
-  if (expectedStandard.length !== 34) errors.push(`expected all 34 standard residential exits, got ${expectedStandard.length}`);
+  const residentialConfig = loadResidentialConfig(
+    path.join(root, 'config/residential.json'),
+    process.env.GNS_RESIDENTIAL_JSON || ''
+  );
+  const configuredStandard = (residentialConfig?.exits || []).filter((exit) => exit.tier === 'standard');
+  const handoffIds = new Set(expectedStandard.map((exit) => exit?.id));
+  const missingStandard = configuredStandard.filter((exit) => !handoffIds.has(exit.id));
+  if (configuredStandard.length === 0 || expectedStandard.length !== configuredStandard.length || missingStandard.length > 0) {
+    errors.push(`expected the complete standard residential inventory: handoff ${expectedStandard.length} vs configured ${configuredStandard.length}, missing ${missingStandard.length}`);
+  }
   for (const exit of expectedStandard) {
     const expectedName = `家宽-${exit.id}`;
     const proxy = freeProxyMap.get(expectedName);

@@ -59,14 +59,20 @@ export function selectRelayCandidates(freeConfig, { limit = 0 } = {}) {
     const server = String(proxy.server || '').trim();
     const port = Number(proxy.port);
     if (!server || !Number.isInteger(port) || port < 1 || port > 65535) continue;
-    // A node with only one half of a credential pair cannot authenticate.
-    // Protocol types that carry no username at all (shadowsocks, vmess,
-    // vless) are exempt from the check.
+    // http/socks authenticate with a username/password pair: half-filled
+    // pairs cannot authenticate and drop, while fully anonymous exits are
+    // legitimate free-pool members and must survive. Requiring both halves
+    // unconditionally used to discard every credential-less relay. Tunnel
+    // protocols (ss/trojan/vmess/vless/hysteria2) carry a password or uuid
+    // without any username, so only a stray username-only entry drops there.
     const username = String(proxy.username || '');
     const password = String(proxy.password || '');
-    const needsUsername = type === 'http' || type === 'https' || type === 'socks5' || type === 'socks';
-    if (needsUsername && (!username || !password)) continue;
-    if ((username && !password)) continue;
+    const usesCredentialPair = type === 'http' || type === 'https' || type === 'socks5' || type === 'socks';
+    if (usesCredentialPair) {
+      if ((username && !password) || (password && !username)) continue;
+    } else if (username && !password) {
+      continue;
+    }
     if (seen.has(name)) continue;
     seen.add(name);
     selected.push({ proxy, type, name });

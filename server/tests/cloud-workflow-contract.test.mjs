@@ -43,3 +43,8 @@ test('Cloud verification restores state and deploy requires a ready 100-pass gro
   assert.equal(workflow.jobs.deploy.if, "needs.verify-cloud.outputs.ready == 'true'");
   assert.match(JSON.stringify(workflow.jobs.deploy), /free-cloud-final/);
 });
+
+test('Cloud verification expands the live batch to 800 candidates', () => {
+  const verify = fs.readFileSync(path.resolve(here, '../scripts/verify-free-cloud.mjs'), 'utf8');
+  assert.match(verify, /SWCC_CLOUD_BATCH_SIZE \|\| 800/);
+});

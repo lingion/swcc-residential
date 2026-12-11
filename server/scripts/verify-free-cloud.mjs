@@ -18,7 +18,7 @@ const statePath = path.join(dataDir, 'free-cloud-state.json');
 fs.rmSync(path.join(dataDir, 'free-candidates-final.json'), { force: true });
 fs.rmSync(path.join(dataDir, 'free-cn-results-final.json'), { force: true });
 const state = fs.existsSync(statePath) ? JSON.parse(fs.readFileSync(statePath, 'utf8')) : null;
-const batch = selectCloudProbeBatch({ ...state, candidates }, Number(process.env.SWCC_CLOUD_BATCH_SIZE || 400));
+const batch = selectCloudProbeBatch({ ...state, candidates }, Number(process.env.SWCC_CLOUD_BATCH_SIZE || 800));
 const output = (ready) => {
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `ready=${ready}\n`);
 };

@@ -20,13 +20,13 @@ test('Cloud HTTPS traffic binds each candidate to its own Mihomo listener', () =
   assert.equal(config.listeners.some((listener) => listener.proxy === 'GLOBAL'), false);
 });
 
-test('Cloud listener ports remain unique across a full 400-candidate batch', () => {
-  const input = Array.from({ length: 400 }, (_, index) => ({
+test('Cloud listener ports remain unique across a full 800-candidate batch', () => {
+  const input = Array.from({ length: 800 }, (_, index) => ({
     fingerprint: `node-${index}`,
     proxyDict: { type: 'http', server: `${index}.example.com`, port: 443 },
   }));
   const { config, proxyPort } = buildCloudProbeConfig(input, 42000);
-  assert.equal(new Set(config.listeners.map((listener) => listener.port)).size, 400);
-  assert.equal(proxyPort(399), 42399);
-  assert.equal(config.listeners[399].proxy, 'probe-399');
+  assert.equal(new Set(config.listeners.map((listener) => listener.port)).size, 800);
+  assert.equal(proxyPort(799), 42799);
+  assert.equal(config.listeners[799].proxy, 'probe-799');
 });

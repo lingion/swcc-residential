@@ -6,6 +6,7 @@ import { ProxyAgent, fetch } from 'undici';
 import yaml from 'js-yaml';
 import { probeFreePoolFullTunnel } from '../src/cn_full_probe.mjs';
 import { filterProbeCandidates, probeWithStability, requireProbeCandidates } from '../src/android_probe_runtime.mjs';
+import { buildCloudProbeConfig } from '../src/cloud_probe_config.mjs';
 
 const inputPath = process.env.GNS_FREE_CANDIDATES_JSON;
 const outputPath = process.env.GNS_FREE_CN_RESULTS_JSON;
@@ -21,21 +22,8 @@ const delayTimeoutMs = Number(process.env.SWCC_CLOUD_DELAY_TIMEOUT_MS || 6000);
 const probeTimeoutMs = Number(process.env.SWCC_CLOUD_PROBE_TIMEOUT_MS || 10000);
 const executionDeadline = Date.now() + Number(process.env.SWCC_CLOUD_EXECUTION_TIMEOUT_MS || 15000000);
 const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'swcc-cloud-probe-'));
-const proxies = candidates.map((meta, index) => ({ ...meta.proxyDict, name: `probe-${index}` }));
-const config = {
-  'mixed-port': mixedPort,
-  'allow-lan': false,
-  mode: 'global',
-  'log-level': 'warning',
-  ipv6: false,
-  'external-controller': `127.0.0.1:${controllerPort}`,
-  proxies,
-  'proxy-groups': [
-    { name: 'GLOBAL', type: 'select', proxies: proxies.map((proxy) => `group-${proxy.name}`) },
-    ...proxies.map((proxy) => ({ name: `group-${proxy.name}`, type: 'select', proxies: [proxy.name] })),
-  ],
-  rules: ['MATCH,GLOBAL'],
-};
+const { config, proxies, proxyPort } = buildCloudProbeConfig(candidates, Number(process.env.SWCC_CLOUD_LISTENER_BASE_PORT || 40000));
+config['external-controller'] = `127.0.0.1:${controllerPort}`;
 const configPath = path.join(workDir, 'config.yaml');
 fs.writeFileSync(configPath, yaml.dump(config, { lineWidth: -1 }), { mode: 0o600 });
 const child = spawn(mihomo, ['-d', workDir, '-f', configPath], { stdio: 'inherit' });
@@ -95,11 +83,11 @@ try {
         results[index] = { fingerprint: candidates[index].fingerprint, name: proxy.name, checked: true,
           checked_at: new Date().toISOString(), device: 'github-ubuntu-cloud', ok: false, https: false, error: 'cloud_delay_failed' };
       } else {
-        const agent = new ProxyAgent(`http://127.0.0.1:${mixedPort}`, { connections: 1 });
+        const agent = new ProxyAgent(`http://127.0.0.1:${proxyPort(index)}`, { connections: 1 });
         try {
           results[index] = await probeWithStability(() => probeFreePoolFullTunnel({ ...candidates[index], name: proxy.name }, {
             device: 'github-ubuntu-cloud', timeoutMs: probeTimeoutMs,
-            selectProxy: () => fetch(`${controller}/proxies/${encodeURIComponent(`group-${proxy.name}`)}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: proxy.name }) }).then(async (response) => { if (!response.ok) throw new Error(`switch_${response.status}`); }),
+            selectProxy: async () => {},
             fetchEgressIp: async () => JSON.parse((await request('https://api.ipify.org?format=json', agent)).body).ip,
             fetchHttps: () => request('https://api.github.com/meta', agent),
           }));

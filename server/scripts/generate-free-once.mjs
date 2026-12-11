@@ -4,23 +4,19 @@ import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
 
 import { ConfigValidator } from '../src/validator.mjs';
+import { requireFinalCloudPass } from '../src/cloud_probe_runtime.mjs';
 import { openOfflineIpIntel } from '../src/ip_intel.mjs';
-import { probeFreePoolChinaReachability } from '../src/cn_probe.mjs';
+import { mergeFreePoolCnProbes } from '../src/cn_full_probe.mjs';
 import {
   loadResidentialConfig,
-  probeResidentialExits,
-  selectEligibleStandardExits,
 } from '../src/residential.mjs';
 import {
   buildFreePoolConfig,
-  collectFreePoolCandidates,
-  fillFreePool,
+  enrichFreePoolProbes,
   loadFreePoolConfig,
-  probeFreePool,
-  screenFreePool,
-  selectFreePoolPublishable,
   summarizeFreePool,
 } from '../src/free_pool.mjs';
+
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -61,43 +57,18 @@ if (!freePool) {
       mergedPath: process.env.RESIDENTIAL_MERGED_MMDB,
     });
 
-    console.log(`[free-pool] collecting candidates (pool target ${freePool.poolSize})...`);
-    const { candidates, perSource, errors } = await collectFreePoolCandidates(freePool);
-    for (const err of errors) {
-      console.error(`[free-pool] source ${err.source} failed: ${err.error}`);
+    console.log(`[free-pool] loading mainland verification for all candidates...`);
+    const candidateArtifact = JSON.parse(fs.readFileSync(process.env.GNS_FREE_CANDIDATES_JSON || '', 'utf8'));
+    const verification = JSON.parse(fs.readFileSync(process.env.GNS_FREE_CN_RESULTS_JSON || '', 'utf8'));
+    requireFinalCloudPass(verification, candidateArtifact.candidates, 100);
+    const { probes: verifiedProbes, summary: cnFullSummary } = mergeFreePoolCnProbes(candidateArtifact.candidates, verification);
+    const enriched = await enrichFreePoolProbes(verifiedProbes, intel);
+    const selected = enriched;
+    if (selected.length !== 100 || new Set(selected.map((item) => item.meta.fingerprint)).size !== 100) {
+      throw new Error('The exact 100 cloud-verified identities must be preserved');
     }
-    console.log(`[free-pool] candidates=${candidates.length} perSource=${JSON.stringify(perSource)}`);
-
-    const screened = await screenFreePool(freePool, candidates, {
-      mihomoBin,
-      log: (message) => console.log(message),
-    });
-    const alive = screened.filter((entry) => entry.alive).length;
-    console.log(`[free-pool] health screen: ${alive}/${screened.length} alive`);
-
-    const pool = fillFreePool(screened, freePool);
-    console.log(`[free-pool] pool filled with ${pool.length} live candidates`);
-
-    const probes = await probeFreePool(freePool, pool, {
-      mihomoBin,
-      intel,
-      log: (message) => console.log(message),
-    });
-
-    const cnResult = await probeFreePoolChinaReachability(probes, {
-      enabled: freePool.cnProbeEnabled,
-      probeCount: freePool.cnProbeCount,
-      concurrency: freePool.cnConcurrency,
-      maxEndpoints: freePool.cnMaxEndpoints,
-      apiToken: process.env.GLOBALPING_API_TOKEN || '',
-      log: (message) => console.log(message),
-    });
-
-    const selected = selectFreePoolPublishable(cnResult.probes, freePool.publishSize, freePool);
-    const summary = summarizeFreePool(freePool, pool, cnResult.probes, selected);
-    summary.screened = screened.length;
-    summary.alive = alive;
-    summary.cn_probe = cnResult.summary;
+    const summary = summarizeFreePool(freePool, candidateArtifact.candidates, enriched, selected);
+    summary.cn_full_probe = cnFullSummary;
     console.log(`[free-pool] ${JSON.stringify({ ...summary, top: undefined })}`);
 
     if (selected.length === 0) {
@@ -119,21 +90,9 @@ if (!freePool) {
         console.warn(`[free-pool] failed to read residential standard exits handoff: ${err.message}`);
       }
     } else {
-      const residential = loadResidentialConfig(
-        path.join(root, 'config/residential.json'),
-        process.env.GNS_RESIDENTIAL_JSON || ''
-      );
-      if (residential) {
-        const standardOnly = {
-          ...residential,
-          exits: residential.exits.filter((exit) => exit.tier === 'standard'),
-        };
-        if (standardOnly.exits.length > 0) {
-          const resProbes = await probeResidentialExits(standardOnly, { intel });
-          standardExits = selectEligibleStandardExits(standardOnly, resProbes);
-        }
-      }
+      throw new Error('The complete standard residential exit handoff is required');
     }
+    if (standardExits.length !== 34) throw new Error(`Expected all 34 standard residential exits, got ${standardExits.length}`);
     summary.residential_standard_exits = standardExits.map((exit) => exit.id);
 
     const freeConfig = buildFreePoolConfig(selected, { standardExits });

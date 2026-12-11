@@ -87,7 +87,7 @@ const orchestrator = new Orchestrator({
 const result = await orchestrator.generateSubscription({ forceRefresh: true, forceReprobe: true });
 await intel?.close();
 if (residential && Array.isArray(lastResidentialProbes)) {
-  const standardExits = selectEligibleStandardExits(residential, lastResidentialProbes);
+  const standardExits = residential.exits.filter((exit) => exit.tier === 'standard');
   fs.writeFileSync(
     path.join(dataDir, 'residential-standard-exits.json'),
     JSON.stringify({ generated_at: new Date().toISOString(), exits: standardExits }, null, 2),

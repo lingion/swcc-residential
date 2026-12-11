@@ -53,8 +53,15 @@ const standardHandoff = readJson(path.join(dataDir, 'residential-standard-exits.
 if (freeStatus && !freeStatus.ok) {
   errors.push(`free pool status is not ok: ${freeStatus.error || 'unknown error'}`);
 }
-if (freeStatus && freeStatus.published < 1) {
-  errors.push(`free pool published no node (published=${freeStatus.published})`);
+if (freeStatus && freeStatus.published !== 100) {
+  errors.push(`free pool requires exactly 100 published nodes (published=${freeStatus.published})`);
+}
+const cn = freeStatus?.cn_full_probe;
+if (!cn || cn.candidates !== freeStatus.probed || cn.checked !== cn.candidates || cn.missing !== 0) {
+  errors.push('free pool requires complete mainland device verification for every candidate');
+}
+if (cn && cn.passed < freeStatus.published) {
+  errors.push('free pool published more nodes than the mainland device verification passed');
 }
 
 const premiumExitNames = new Set();
@@ -134,8 +141,8 @@ if (freeYaml) {
     errors.push(`free subscription is missing relay group '${FREE_RELAY_GROUP}'`);
   } else {
     const members = freeRelay.proxies || [];
-    if (members.length === 0) {
-      errors.push(`free relay group '${FREE_RELAY_GROUP}' has no member`);
+    if (members.length !== 100 || new Set(members).size !== 100) {
+      errors.push(`free relay group '${FREE_RELAY_GROUP}' requires exactly 100 unique members`);
     }
     const nonFree = members.filter((name) => !String(name).startsWith('免费-'));
     if (nonFree.length > 0) {
@@ -157,6 +164,7 @@ if (freeYaml) {
 
   // When standard exits were exported, verify they are attached via FREE_RELAY_GROUP.
   const expectedStandard = Array.isArray(standardHandoff?.exits) ? standardHandoff.exits : [];
+  if (expectedStandard.length !== 34) errors.push(`expected all 34 standard residential exits, got ${expectedStandard.length}`);
   for (const exit of expectedStandard) {
     const expectedName = `家宽-${exit.id}`;
     const proxy = freeProxyMap.get(expectedName);

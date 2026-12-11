@@ -48,32 +48,36 @@ if (!finalGroup) {
   output(false);
 } else {
   const finalAttempts = Number(process.env.SWCC_CLOUD_FINAL_ATTEMPTS || 10);
-  let finalResults;
+  const banked = new Map();
+  const reserve = new Map(next.verified.map((candidate) => [candidate.fingerprint, candidate]));
+  let handoff;
   for (let attempt = 0; attempt < finalAttempts; attempt += 1) {
-    finalResults = probe(finalGroup, 'final');
+    const finalResults = probe(finalGroup, 'final');
+    for (const row of finalResults.results) if (isFullTunnelPass(row)) banked.set(row.fingerprint, row);
+    const bankedRows = finalGroup.map((candidate) => banked.get(candidate.fingerprint)).filter(Boolean);
     try {
-      requireFinalCloudPass(finalResults, finalGroup);
+      requireFinalCloudPass({ results: bankedRows }, finalGroup);
+      handoff = { generated_at: finalResults.generated_at, results: bankedRows };
       break;
     } catch (error) {
       if (attempt + 1 === finalAttempts) throw error;
-      const failed = new Set(finalResults.results.filter((row) => !isFullTunnelPass(row)).map((row) => row.fingerprint));
       const evidence = new Map(recheck.results.map((row) => [row.fingerprint, row]));
       for (const row of finalResults.results) evidence.set(row.fingerprint, row);
-      const reserve = new Map(next.verified.map((candidate) => [candidate.fingerprint, candidate]));
       const finalOrder = new Map(finalGroup.map((candidate, index) => [candidate.fingerprint, index]));
       for (const candidate of reserve.values()) {
         const row = evidence.get(candidate.fingerprint);
         if (isFullTunnelPass(row)) reserve.set(candidate.fingerprint, { ...candidate, cnProbe: row });
       }
       const replacementState = { evidence: [...evidence.values()], verified: [...reserve.values()] };
-      const retained = finalGroup.filter((candidate) => !failed.has(candidate.fingerprint));
-      const additions = selectFinalCloudGroup({ ...replacementState, verified: replacementState.verified.filter((candidate) => !finalOrder.has(candidate.fingerprint)) }, failed.size);
+      const retained = finalGroup.filter((candidate) => banked.has(candidate.fingerprint));
+      const additions = selectFinalCloudGroup({ ...replacementState, verified: replacementState.verified.filter((candidate) => !finalOrder.has(candidate.fingerprint)) }, finalGroup.length - retained.length);
       finalGroup = [...retained, ...additions].sort((a, b) => (finalOrder.get(a.fingerprint) ?? 100) - (finalOrder.get(b.fingerprint) ?? 100));
+      console.log(JSON.stringify({ final_refill: true, attempt: attempt + 1, banked: retained.length, replaced: finalGroup.length - retained.length }));
     }
   }
-  const finalCandidates = finalGroup.map((candidate) => ({ ...candidate, cnProbe: finalResults.results.find((row) => row.fingerprint === candidate.fingerprint) }));
-  fs.writeFileSync(path.join(dataDir, 'free-candidates-final.json'), JSON.stringify({ generated_at: finalResults.generated_at, candidates: finalCandidates }, null, 2));
-  fs.writeFileSync(path.join(dataDir, 'free-cn-results-final.json'), JSON.stringify(finalResults, null, 2));
+  const finalCandidates = finalGroup.map((candidate) => ({ ...candidate, cnProbe: handoff.results.find((row) => row.fingerprint === candidate.fingerprint) }));
+  fs.writeFileSync(path.join(dataDir, 'free-candidates-final.json'), JSON.stringify({ generated_at: handoff.generated_at, candidates: finalCandidates }, null, 2));
+  fs.writeFileSync(path.join(dataDir, 'free-cn-results-final.json'), JSON.stringify({ ...handoff, schema_version: 1, device: 'github-ubuntu-cloud', network: 'github-hosted-runner' }, null, 2));
   output(true);
-  console.log(JSON.stringify({ ready: true, full_tunnel_passes: 100, identities: new Set(finalResults.results.map((row) => row.fingerprint)).size }));
+  console.log(JSON.stringify({ ready: true, full_tunnel_passes: 100, identities: new Set(handoff.results.map((row) => row.fingerprint)).size }));
 }

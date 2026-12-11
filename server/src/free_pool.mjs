@@ -1028,11 +1028,22 @@ export function buildFreePoolConfig(selected, {
     mode: 'rule',
     'log-level': 'warning',
     ipv6: false,
+    // Same mainland-egress DNS contract as the main subscription: plain UDP
+    // resolvers get poisoned answers for blocked domains, so foreign names
+    // resolve through proxied DoH (respect-rules) while mainland names keep
+    // real IPs via domestic resolvers for direct traffic.
     dns: {
       enable: true,
+      ipv6: false,
       'enhanced-mode': 'fake-ip',
       'fake-ip-range': '198.18.0.1/16',
-      nameserver: ['1.1.1.1', '8.8.8.8'],
+      'fake-ip-filter': ['geosite:cn', '*.lan', 'localhost.ptlogin2.qq.com', '+.stun.*.*', '+.stun.*.*.*'],
+      'fake-ip-filter-mode': 'blacklist',
+      'respect-rules': true,
+      nameserver: ['https://1.1.1.1/dns-query', 'https://dns.google/dns-query'],
+      'proxy-server-nameserver': ['223.5.5.5', '119.29.29.29'],
+      'direct-nameserver': ['https://doh.pub/dns-query', '223.5.5.5', '119.29.29.29'],
+      'direct-nameserver-follow-policy': false,
     },
     proxies,
     'proxy-groups': proxyGroups,

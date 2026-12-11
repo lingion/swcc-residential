@@ -7,7 +7,7 @@ import yaml from 'js-yaml';
 import { Agent, ProxyAgent, fetch } from 'undici';
 
 import { Parser } from './parser.mjs';
-import { Normalizer } from './normalizer.mjs';
+import { Normalizer, dedupeTruncatedName } from './normalizer.mjs';
 import { scorePurity } from './residential.mjs';
 
 // The free pool reuses the residential purity scorer so both paths apply the
@@ -880,7 +880,7 @@ export function buildFreePoolConfig(selected, {
     const egress = String(probe.egress_ip || '');
     const lastOctet = egress.includes('.') ? egress.split('.').pop() : egress.split(':').pop();
     let name = sanitizeName(`免费-${countryLabel(cc)}-${egress}-${String(index + 1).padStart(3, '0')}-${lastOctet}`);
-    while (seenNames.has(name)) name = `${name}-x`.slice(0, 62);
+    name = dedupeTruncatedName(name, seenNames);
     seenNames.add(name);
     node.name = name;
     node.udp = true;

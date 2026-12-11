@@ -1,3 +1,5 @@
+import { dedupeTruncatedName } from './normalizer.mjs';
+
 const COUNTRY_DISPLAY = {
   AU: '澳大利亚',
   DE: '德国',
@@ -379,9 +381,7 @@ export class SingBoxBuilder {
       else if (grade === 'D') facLabel = res.asn > 0 ? `Unknown-AS${res.asn}` : 'Unknown';
 
       let baseName = sanitizeName(`${cc}-${city}-${facLabel}-${lastOctet}-${String(seq).padStart(2, '0')}`);
-      while (seenNames.has(baseName)) {
-        baseName = `${baseName}-x`.slice(0, 62);
-      }
+      baseName = dedupeTruncatedName(baseName, seenNames);
 
       const converted = toSingBoxOutbound(rawNode, baseName);
       if (!converted) continue;

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import yaml from 'js-yaml';
 
 import { toSingBoxOutbound } from './singbox.mjs';
+import { dedupeTruncatedName } from './normalizer.mjs';
 
 /**
  * Loads the published free-node pool and turns it into the relay (first hop)
@@ -101,7 +102,7 @@ export function buildRelayMembers(freeConfig, {
   for (const [index, candidate] of candidates.entries()) {
     const { proxy, type, name } = candidate;
     let relayName = sanitizeName(`${namePrefix}-${String(index + 1).padStart(3, '0')}-${name}`);
-    while (usedNames.has(relayName)) relayName = `${relayName}-x`.slice(0, 62);
+    relayName = dedupeTruncatedName(relayName, usedNames);
     usedNames.add(relayName);
 
     const node = structuredClone(proxy);

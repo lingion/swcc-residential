@@ -3,6 +3,23 @@ import crypto from 'node:crypto';
 const JUNK_REGEX = /剩余流量|重置|到期|官网|最新修改|节点全红|请更新|过滤掉|官方|群|网站|频道|说明|提示|通知|Notice|Expire|Traffic|Reset|http|续费|入口|导航|防失联|套餐/i;
 
 /**
+ * Returns a name that is unique within `used` and at most 62 chars.
+ *
+ * The old dedup idiom appended '-x' and re-sliced to 62 chars: once the base
+ * name already filled the cap, the slice discarded the suffix and returned
+ * the identical string forever — an infinite loop that froze the build.
+ * A growing numeric suffix carved out of the tail always terminates.
+ */
+export function dedupeTruncatedName(name, used) {
+  if (!used.has(name)) return name;
+  for (let n = 2; ; n += 1) {
+    const suffix = `-${n}`;
+    const candidate = `${name.slice(0, 62 - suffix.length)}${suffix}`;
+    if (!used.has(candidate)) return candidate;
+  }
+}
+
+/**
  * Normalizes upstream proxy definitions and derives a keyed HMAC-SHA256 fingerprint
  * so raw passwords/UUIDs are never leaked in logs or public APIs.
  */

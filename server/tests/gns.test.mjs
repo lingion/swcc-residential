@@ -790,6 +790,41 @@ test('Orchestrator deduplicates concurrent refreshes and falls back to last vali
   }
 });
 
+test('Node name dedup terminates and stays unique when names hit the 62-char cap', { timeout: 10000 }, () => {
+  // Long city/facility labels from IP intelligence truncate the generated
+  // name to 62 chars before the sequence suffix, so two nodes of the same
+  // facility collide. Appending '-x' and re-slicing to 62 used to return the
+  // identical string forever: an infinite loop that froze the whole build.
+  const mk = (ip) => ({
+    success: true,
+    egress_ip: ip,
+    country_code: 'US',
+    city: 'LongCityNameThatKeepsGoingAndGoing',
+    asn: 64500,
+    facility_name: 'VeryLongFacilityNameAlsoKeepsGoing',
+    facility_confidence: 'A',
+    gemini_status: 'PASS',
+    meta: { proxyDict: { name: 'n', type: 'trojan', server: 'a.example.com', port: 443, password: 'p' } },
+  });
+  const probed = [mk('1.2.3.4'), mk('1.2.3.5'), mk('1.2.3.6')];
+
+  const cfg = GroupBuilder.buildFromProbedNodes(probed);
+  const names = cfg.proxies.map((p) => p.name);
+  assert.equal(names.length, 3);
+  assert.equal(new Set(names).size, 3, 'mihomo proxy names must stay unique');
+  assert.ok(names.every((n) => n.length <= 62));
+  assert.deepEqual(ConfigValidator.validateStructure(cfg), []);
+
+  const sb = SingBoxBuilder.buildFromProbedNodes(probed);
+  const nodeTags = sb.outbounds
+    .filter((o) => !['selector', 'urltest', 'direct', 'block', 'dns'].includes(o.type))
+    .map((o) => o.tag);
+  assert.equal(nodeTags.length, 3);
+  assert.equal(new Set(nodeTags).size, 3, 'sing-box outbound tags must stay unique');
+  assert.ok(nodeTags.every((t) => t.length <= 62));
+  assert.deepEqual(ConfigValidator.validateSingBoxStructure(sb), []);
+});
+
 test('Orchestrator fast path never pairs fresh YAML with a stale sing-box profile', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gns-pair-test-'));
   try {

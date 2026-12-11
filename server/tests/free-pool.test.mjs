@@ -462,8 +462,12 @@ test('Free pool selection drops China-blocked nodes and prefers lower China late
     makeCandidate('unchecked', '4.4.4.4', { checked: false, reachable: null, reason: 'rate_limited' }, 95),
   ];
 
-  const strictSelected = selectFreePoolPublishable(probes, 10, { cnRequireReachable: true });
-  assert.deepEqual(strictSelected.map((p) => p.meta.sourceName), ['fast-cn', 'slow-cn']);
+  const strictSelected = selectFreePoolPublishable(probes, 10, {
+    cnRequireReachable: true,
+    cnFullProbeRequired: true,
+  });
+  assert.deepEqual(strictSelected.map((p) => p.meta.sourceName), [],
+    'a raw TCP or ICMP response is not proof of a working mainland proxy tunnel');
 
   // If the CN probing API failed completely (no candidate got checked=true),
   // selection degrades gracefully instead of emptying the subscription.
@@ -473,6 +477,24 @@ test('Free pool selection drops China-blocked nodes and prefers lower China late
   ];
   const degraded = selectFreePoolPublishable(noSignalProbes, 10, { cnRequireReachable: true });
   assert.deepEqual(degraded.map((p) => p.meta.sourceName), ['a', 'b']);
+});
+
+test('Free pool selection requires real mainland proxy egress and HTTPS verification', () => {
+  const candidate = (id, cnProbe) => ({
+    ok: true,
+    egress_ip: '198.51.100.10',
+    purity: { score: 90, reasons: [] },
+    cn_probe: { checked: true, reachable: true, avg_latency_ms: 40 },
+    cn_full_probe: cnProbe,
+    meta: { sourceName: id, proxyDict: { name: id, type: 'vless', server: `${id}.example.com`, port: 443 } },
+  });
+  const selected = selectFreePoolPublishable([
+    candidate('raw-ping-only', null),
+    candidate('failed-handshake', { ok: false, checked: true, error: 'tls_failed' }),
+    candidate('https-only', { ok: true, checked: true, https: false, delay_ms: 500 }),
+    candidate('verified', { ok: true, checked: true, https: true, stable_passes: 2, egress_ip: '198.51.100.10', delay_ms: 700 }),
+  ], 100, { cnFullProbeRequired: true });
+  assert.deepEqual(selected.map((p) => p.meta.sourceName), ['verified']);
 });
 
 test('Free pool config attaches standard residential exits via free relay and excludes premium exits', () => {

@@ -215,6 +215,9 @@ export function normalizeFreePoolConfig(raw) {
     maxPerEgress,
     cnProbeEnabled,
     cnRequireReachable,
+    // Raw Globalping probes remain advisory. Only the real mainland Mihomo
+    // stage opts into cnFullProbeRequired when publishing its results.
+    cnFullProbeRequired: raw.cn_full_probe_required === true,
     cnProbeCount,
     cnMaxEndpoints,
     cnConcurrency,
@@ -776,6 +779,40 @@ export async function probeFreePool(config, poolEntries, {
   });
 }
 
+export async function enrichFreePoolProbes(probes, intel) {
+  const passing = (probes || []).filter((item) => item?.ok && item.egress_ip);
+  const egressCounts = new Map();
+  for (const item of passing) egressCounts.set(item.egress_ip, (egressCounts.get(item.egress_ip) || 0) + 1);
+  const rows = new Map();
+  if (intel) {
+    const uniqueIps = [...new Set(passing.map((item) => item.egress_ip))];
+    for (let start = 0; start < uniqueIps.length; start += 16) {
+      const batch = uniqueIps.slice(start, start + 16);
+      const resolved = await Promise.all(batch.map((ip) => intel.lookup(ip).catch(() => null)));
+      resolved.forEach((row, index) => { if (row) rows.set(batch[index], row); });
+    }
+  }
+  return (probes || []).map((item) => {
+    const row = rows.get(item?.egress_ip);
+    if (!row || !item?.ok) return { ...item, purity: null };
+    const sharedExitCount = egressCounts.get(item.egress_ip) || 1;
+    const { score: baseScore, reasons } = scorePurity(row);
+    if (sharedExitCount > 1) reasons.push(`shared_egress:${sharedExitCount}`);
+    return {
+      ...item,
+      purity: {
+        score: Math.max(0, baseScore - sharedEgressPenalty(sharedExitCount)), reasons,
+        isp: row.isp || row.org || null, country_code: row.country_code || '',
+        hosting: Boolean(row.hosting), proxy: Boolean(row.proxy), mobile: Boolean(row.mobile),
+        residential_proxy: Boolean(row.residentialProxy), vpn: Boolean(row.vpn),
+        tor: Boolean(row.tor), cdn: Boolean(row.cdn), reverse: row.reverse || '',
+        asn: row.asn || null, as: row.as || '', sources: row.sources || {},
+        shared_egress_count: sharedExitCount, datacenter_marker: row.datacenterMarker || '',
+      },
+    };
+  });
+}
+
 /**
  * Ranks the probed pool and keeps the best `publishSize` nodes. Datacenter,
  * proxy, VPN, Tor and CDN evidence lowers the purity score; the configured
@@ -786,7 +823,25 @@ export function selectFreePoolPublishable(probes, publishSize, config = {}) {
   const exclude = new Set(config.excludeReasons || DEFAULT_EXCLUDE_REASONS);
   const maxPerEgress = Math.max(1, Number(config.maxPerEgress) || 1);
   const requireCnReachable = config.cnRequireReachable !== false;
+  const requireCnFullProbe = config.cnFullProbeRequired === true;
   const passing = (probes || []).filter((probe) => probe?.ok && probe.egress_ip);
+  if (requireCnFullProbe) {
+    return selectFreePoolPublishable(probes.filter((probe) => (
+      probe?.ok
+      && probe.egress_ip
+      && probe.cn_full_probe?.checked === true
+      && probe.cn_full_probe?.ok === true
+      && probe.cn_full_probe?.https === true
+      && probe.cn_full_probe?.stable_passes === 2
+      && probe.cn_full_probe?.egress_ip
+    )), publishSize, {
+      ...config,
+      cnFullProbeRequired: false,
+      // Real device egress and HTTPS evidence supersede CDN/anycast labels;
+      // retain their purity penalty while keeping Tor and paid proxy blocks.
+      excludeReasons: (config.excludeReasons || DEFAULT_EXCLUDE_REASONS).filter((reason) => reason !== 'cdn_or_anycast'),
+    });
+  }
   // Only enforce CN reachability filtering when at least one candidate actually
   // received a mainland China probe verdict. If the external probing API is
   // completely unreachable during a CI run, degrade to overseas results instead

@@ -34,6 +34,16 @@ test('Parser & Normalizer reject junk nodes and keep HMAC fingerprints stable', 
   assert.equal(rJunk.valid, false);
 });
 
+test('Default fingerprints survive independent processes and an empty secret resets to the shared default', () => {
+  const node = { name: 'test', type: 'trojan', server: 'example.test', port: 443, password: 'secret' };
+  Normalizer.setHmacSecret('');
+  const first = Normalizer.normalizeNode(node, '[FREE]', 'test').meta.fingerprint;
+  Normalizer.setHmacSecret('a-different-secret');
+  Normalizer.setHmacSecret('');
+  assert.equal(Normalizer.normalizeNode(node, '[FREE]', 'test').meta.fingerprint, first);
+  assert.match(first, /^[a-f0-9]{16}$/);
+});
+
 test('GroupBuilder & ConfigValidator enforce zero DIRECT leakage and grade rules', () => {
   const probed = [
     {

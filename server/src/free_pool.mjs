@@ -931,8 +931,8 @@ export function buildFreePoolConfig(selected, {
       type: 'url-test',
       lazy: false,
       url: DELAY_TEST_URL,
-      interval: 300,
-      tolerance: 50,
+      interval: 600,
+      tolerance: 250,
       proxies: members,
     });
   }
@@ -946,8 +946,8 @@ export function buildFreePoolConfig(selected, {
       type: 'url-test',
       lazy: false,
       url: DELAY_TEST_URL,
-      interval: 300,
-      tolerance: 50,
+      interval: 600,
+      tolerance: 250,
       proxies: homeRegionGroups.map((g) => g.name),
     });
     homeExtraGroups.push(...homeRegionGroups);

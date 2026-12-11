@@ -55,8 +55,13 @@ export class Orchestrator {
     if (!forceRefresh && !forceReprobe) {
       const cached = this.storage.getSubCache(cacheKey, false);
       if (cached) {
-        const cachedSb = this.storage.getSubCache(singboxCacheKey, true);
-        return { yaml: cached.value, singbox: cachedSb?.value || null, meta: { ...cached.meta, cached: true, stale: false } };
+        // The two profiles are one artifact pair. A fresh YAML entry must
+        // never be served with an expired sing-box entry (a pre-singbox
+        // build leaves exactly that split state behind): regenerate instead.
+        const cachedSb = this.storage.getSubCache(singboxCacheKey, false);
+        if (cachedSb) {
+          return { yaml: cached.value, singbox: cachedSb.value, meta: { ...cached.meta, cached: true, stale: false } };
+        }
       }
     }
 

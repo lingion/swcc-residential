@@ -790,6 +790,56 @@ test('Orchestrator deduplicates concurrent refreshes and falls back to last vali
   }
 });
 
+test('Orchestrator fast path never pairs fresh YAML with a stale sing-box profile', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gns-pair-test-'));
+  try {
+    const storage = new Storage(path.join(tmpDir, 'state.sqlite3'));
+    const fetcher = {
+      async fetchAll() {
+        return [{
+          sourceId: 's1',
+          prefix: '[T]',
+          type: 'clash_proxies',
+          data: [{ name: 'Node1', type: 'vless', server: '1.1.1.1', port: 443, uuid: 'u' }],
+        }];
+      },
+    };
+    const probeRunner = {
+      async probeAllNodes(metas) {
+        return metas.map((meta) => ({
+          success: true,
+          egress_ip: '16.179.53.161',
+          country_code: 'AU',
+          city: 'Sydney',
+          asn: 16509,
+          facility_name: 'AWS',
+          facility_confidence: 'A',
+          gemini_status: 'PASS',
+          meta,
+        }));
+      },
+    };
+    const settings = { cache: { upstream_ttl_seconds: 1800 }, ads: {} };
+    const orc = new Orchestrator({ fetcher, probeRunner, storage, mihomoBin: null, geodataDir: null, settings });
+    await orc.generateSubscription({ forceRefresh: true });
+
+    // Simulate the split state a pre-singbox build leaves behind: the YAML
+    // cache entry is still fresh while the sing-box entry has expired.
+    const yamlEntry = storage.getSubCache('sub_probed_clash_yaml', true);
+    storage.setSubCache('sub_probed_clash_yaml', yamlEntry.value, yamlEntry.meta, 1800);
+    const sbEntry = storage.getSubCache('sub_probed_singbox_json', true);
+    storage.setSubCache('sub_probed_singbox_json', '{"stale":true}', sbEntry.meta, -1);
+
+    const result = await orc.generateSubscription();
+    assert.ok(result.singbox, 'a paired sing-box profile must always be returned');
+    const parsed = JSON.parse(result.singbox);
+    assert.notEqual(parsed.stale, true, 'the sing-box profile must be regenerated, not the expired one');
+    assert.deepEqual(ConfigValidator.validateSingBoxStructure(parsed), []);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('API server enforces auth, redacts secrets, and serves valid YAML', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gns-api-test-'));
   let server;

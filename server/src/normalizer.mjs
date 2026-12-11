@@ -7,10 +7,10 @@ const JUNK_REGEX = /剩余流量|重置|到期|官网|最新修改|节点全红|
  * so raw passwords/UUIDs are never leaked in logs or public APIs.
  */
 export class Normalizer {
-  static hmacSecret = crypto.randomBytes(32);
+  static hmacSecret = Buffer.from('gns-default-hmac', 'utf8');
 
   static setHmacSecret(secret) {
-    if (secret) Normalizer.hmacSecret = Buffer.from(String(secret), 'utf8');
+    Normalizer.hmacSecret = Buffer.from(String(secret || 'gns-default-hmac'), 'utf8');
   }
 
   static calculateFingerprint(p) {

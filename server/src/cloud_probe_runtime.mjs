@@ -26,17 +26,38 @@ export function mergeCloudProbeState(state, candidates, batchResults, recheckRes
   };
 }
 
+function roundRobinSources(candidates) {
+  const groups = new Map();
+  for (const candidate of candidates) {
+    const key = candidate.observed_repositories?.[0] || candidate.meta?.sourceName || 'current';
+    if (!groups.has(key)) groups.set(key, new Map());
+    const protocol = candidate.proxyDict?.type || 'unknown';
+    if (!groups.get(key).has(protocol)) groups.get(key).set(protocol, []);
+    groups.get(key).get(protocol).push(candidate);
+  }
+  const buckets = [...groups.values()].map((protocols) => {
+    const queues = [...protocols.values()];
+    const size = queues.reduce((total, queue) => total + queue.length, 0);
+    const items = [];
+    for (let index = 0; items.length < size; index += 1) {
+      for (const queue of queues) if (queue[index]) items.push(queue[index]);
+    }
+    return items;
+  });
+  const selected = [];
+  for (let index = 0; selected.length < candidates.length; index += 1) {
+    for (const bucket of buckets) if (bucket[index]) selected.push(bucket[index]);
+  }
+  return selected;
+}
+
 export function selectCloudProbeBatch(state, limit = 1000) {
   const evidence = new Map((state?.evidence || []).map((row) => [row.fingerprint, row]));
   const verified = new Set((state?.verified || []).map((candidate) => candidate.fingerprint));
   const eligible = state?.candidates || [];
   const recovery = eligible.filter((candidate) => verified.has(candidate.fingerprint));
-  const fresh = eligible.filter((candidate) => !evidence.has(candidate.fingerprint))
-    .sort((a, b) => (b.observed_repositories?.length || 0) - (a.observed_repositories?.length || 0)
-      || (b.observed_span_hours || 0) - (a.observed_span_hours || 0)
-      || (b.observed_snapshots || 0) - (a.observed_snapshots || 0)
-      || a.fingerprint.localeCompare(b.fingerprint));
-  const retries = eligible.filter((candidate) => !verified.has(candidate.fingerprint) && evidence.has(candidate.fingerprint));
+  const fresh = roundRobinSources(eligible.filter((candidate) => !evidence.has(candidate.fingerprint)));
+  const retries = roundRobinSources(eligible.filter((candidate) => !verified.has(candidate.fingerprint) && evidence.has(candidate.fingerprint)));
   const selected = [...recovery, ...fresh, ...retries].slice(0, limit);
   const fingerprints = new Set(selected.map((candidate) => candidate.fingerprint));
   if (fingerprints.size !== selected.length) throw new Error('Cloud probe batch contains duplicate identities');

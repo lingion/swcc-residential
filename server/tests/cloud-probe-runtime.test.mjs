@@ -34,6 +34,18 @@ test('Cloud batches contain fresh candidates and failed verified identities exac
   assert.deepEqual(selectCloudProbeBatch(failed).map((item) => item.fingerprint), ['a', 'b']);
 });
 
+test('Cloud batches round robin sources and protocols instead of starving low-reuse nodes', () => {
+  const candidates = Array.from({ length: 20 }, (_, index) => ({
+    ...candidate(`node-${index}`),
+    proxyDict: { type: index < 16 ? 'vmess' : 'http' },
+    observed_repositories: [index < 16 ? 'popular' : index < 18 ? 'source-a' : 'source-b'],
+  }));
+  const state = mergeCloudProbeState(null, candidates, [], []);
+  const selected = selectCloudProbeBatch(state, 6);
+  assert.deepEqual(selected.map((item) => item.observed_repositories[0]), ['popular', 'source-a', 'source-b', 'popular', 'source-a', 'source-b']);
+  assert.equal(selected.filter((item) => item.proxyDict.type === 'http').length, 4);
+});
+
 test('Cloud batches refresh prior passes before adding fresh candidates', () => {
   const state = mergeCloudProbeState(null, [candidate('a'), candidate('b')], [pass('a'), pass('b')], [pass('a'), pass('b')]);
   assert.deepEqual(selectCloudProbeBatch(state).map((item) => item.fingerprint), ['a', 'b']);

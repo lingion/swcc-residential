@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 
 import { ConfigValidator } from '../src/validator.mjs';
 import {
   buildFreePoolConfig,
   collectFreePoolCandidates,
   countryLabel,
+  fetchFreeFeedText,
   fillFreePool,
   normalizeFreeNode,
   normalizeFreePoolConfig,
@@ -109,6 +111,66 @@ test('Free pool collection honours the per-source limit', async () => {
   assert.equal(candidates.length, 6);
   assert.equal(perSource.a.kept, 3);
   assert.equal(perSource.b.kept, 3);
+});
+
+test('Free feed fetch retries a transient reset without any proxy configured', async () => {
+  const saved = {
+    GNS_FREE_POOL_PROXY: process.env.GNS_FREE_POOL_PROXY,
+    HTTPS_PROXY: process.env.HTTPS_PROXY,
+    https_proxy: process.env.https_proxy,
+  };
+  delete process.env.GNS_FREE_POOL_PROXY;
+  delete process.env.HTTPS_PROXY;
+  delete process.env.https_proxy;
+  let hits = 0;
+  const payload = 'proxies:\n  - {name: live-node, type: trojan, server: a.example.com, port: 443, password: pw}\n';
+  const server = http.createServer((req, res) => {
+    hits += 1;
+    if (hits === 1) {
+      // Public feeds reset connections often; the first attempt dies mid-flight.
+      req.socket.destroy();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/yaml' });
+    res.end(payload);
+  });
+  try {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${server.address().port}/feed.yaml`;
+    const text = await fetchFreeFeedText(url, false);
+    assert.equal(text, payload, 'the retry after a transient reset must return the feed body');
+    assert.ok(hits >= 2, 'the fetch must retry instead of failing on the first reset');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('Free feed fetch surfaces the real network error when no proxy is configured', async () => {
+  const saved = {
+    GNS_FREE_POOL_PROXY: process.env.GNS_FREE_POOL_PROXY,
+    HTTPS_PROXY: process.env.HTTPS_PROXY,
+    https_proxy: process.env.https_proxy,
+  };
+  delete process.env.GNS_FREE_POOL_PROXY;
+  delete process.env.HTTPS_PROXY;
+  delete process.env.https_proxy;
+  try {
+    // Port 9 (discard) on loopback refuses connections: the reported error must
+    // describe the connection failure, never a proxy-construction failure.
+    await assert.rejects(
+      fetchFreeFeedText('http://127.0.0.1:9/feed.yaml', false),
+      (err) => !/Proxy uri is mandatory/.test(err.message),
+    );
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });
 
 test('Free pool fill interleaves live candidates from every source by delay', () => {

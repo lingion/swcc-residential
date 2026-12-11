@@ -247,7 +247,7 @@ function resolveProxyUrl() {
   return fromEnv.trim();
 }
 
-async function fetchText(url, skipVerify) {
+export async function fetchFreeFeedText(url, skipVerify) {
   const dispatcher = skipVerify ? new Agent({ connect: { rejectUnauthorized: false } }) : undefined;
   const proxyUrl = resolveProxyUrl();
   let proxyAgent = null;
@@ -271,7 +271,10 @@ async function fetchText(url, skipVerify) {
         lastError = err;
         // Some networks reset direct TLS to the feed hosts but reach them
         // through an HTTP proxy. Fall back to the proxy once before giving up.
-        if (attempt === 1 && !proxyAgent) {
+        // With no proxy configured there is nothing to fall back to: retry the
+        // direct fetch instead. Constructing ProxyAgent('') throws and used to
+        // abort the whole retry loop on the first transient failure.
+        if (attempt === 1 && !proxyAgent && proxyUrl) {
           proxyAgent = new ProxyAgent(proxyUrl);
           continue;
         }
@@ -297,7 +300,7 @@ async function fetchText(url, skipVerify) {
  * quickly, so the pool is filled after a health screen instead of being
  * padded with dead entries from the head of each file.
  */
-export async function collectFreePoolCandidates(config, { fetchImpl = fetchText } = {}) {
+export async function collectFreePoolCandidates(config, { fetchImpl = fetchFreeFeedText } = {}) {
   if (!config?.enabled) return { candidates: [], perSource: {}, errors: [] };
   const candidates = [];
   const seen = new Set();

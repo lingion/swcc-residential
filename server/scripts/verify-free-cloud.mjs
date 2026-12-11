@@ -47,8 +47,30 @@ if (!finalGroup) {
   console.log(JSON.stringify({ ready: false, verified: next.verified.length, candidates: next.candidates.length }));
   output(false);
 } else {
-  const finalResults = probe(finalGroup, 'final');
-  requireFinalCloudPass(finalResults, finalGroup);
+  const finalAttempts = Number(process.env.SWCC_CLOUD_FINAL_ATTEMPTS || 10);
+  let finalResults;
+  for (let attempt = 0; attempt < finalAttempts; attempt += 1) {
+    finalResults = probe(finalGroup, 'final');
+    try {
+      requireFinalCloudPass(finalResults, finalGroup);
+      break;
+    } catch (error) {
+      if (attempt + 1 === finalAttempts) throw error;
+      const failed = new Set(finalResults.results.filter((row) => !isFullTunnelPass(row)).map((row) => row.fingerprint));
+      const evidence = new Map(recheck.results.map((row) => [row.fingerprint, row]));
+      for (const row of finalResults.results) evidence.set(row.fingerprint, row);
+      const reserve = new Map(next.verified.map((candidate) => [candidate.fingerprint, candidate]));
+      const finalOrder = new Map(finalGroup.map((candidate, index) => [candidate.fingerprint, index]));
+      for (const candidate of reserve.values()) {
+        const row = evidence.get(candidate.fingerprint);
+        if (isFullTunnelPass(row)) reserve.set(candidate.fingerprint, { ...candidate, cnProbe: row });
+      }
+      const replacementState = { evidence: [...evidence.values()], verified: [...reserve.values()] };
+      const retained = finalGroup.filter((candidate) => !failed.has(candidate.fingerprint));
+      const additions = selectFinalCloudGroup({ ...replacementState, verified: replacementState.verified.filter((candidate) => !finalOrder.has(candidate.fingerprint)) }, failed.size);
+      finalGroup = [...retained, ...additions].sort((a, b) => (finalOrder.get(a.fingerprint) ?? 100) - (finalOrder.get(b.fingerprint) ?? 100));
+    }
+  }
   const finalCandidates = finalGroup.map((candidate) => ({ ...candidate, cnProbe: finalResults.results.find((row) => row.fingerprint === candidate.fingerprint) }));
   fs.writeFileSync(path.join(dataDir, 'free-candidates-final.json'), JSON.stringify({ generated_at: finalResults.generated_at, candidates: finalCandidates }, null, 2));
   fs.writeFileSync(path.join(dataDir, 'free-cn-results-final.json'), JSON.stringify(finalResults, null, 2));

@@ -7,7 +7,9 @@ const attempt = Number(fs.existsSync(statePath) ? fs.readFileSync(statePath, 'ut
 if (final) fs.writeFileSync(statePath, String(attempt + 1));
 const failures = final && attempt === 0 ? Number(process.env.SWCC_TEST_FINAL_FAILURES || 0) : 0;
 const rotate = final && process.env.SWCC_TEST_FINAL_ROTATE === 'true';
-const passed = (index) => rotate ? (Number(candidates[index].fingerprint.slice(-3)) + attempt) % 12 < 10 : index >= failures;
+const hardLimit = final ? Number(process.env.SWCC_TEST_FINAL_HARD_LIMIT || 0) : 0;
+const passed = (index) => rotate ? (Number(candidates[index].fingerprint.slice(-3)) + attempt) % 12 < 10
+  : (hardLimit ? Number(candidates[index].fingerprint.slice(-3)) < hardLimit : index >= failures);
 const results = candidates.map(({ fingerprint }, index) => ({
   fingerprint, checked: true, ok: !fail && passed(index), https: !fail && passed(index), stable_passes: 2,
   egress_ip: `203.0.113.${Math.floor(Number(fingerprint.slice(-3)) / 10) + 1}`, checked_at: new Date().toISOString(),

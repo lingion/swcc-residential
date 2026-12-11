@@ -16,14 +16,15 @@ test('Cloud verification is scheduled on GitHub Ubuntu without a phone runner', 
   assert.doesNotMatch(source, /swcc-huawei|SWCC_ANDROID|\badb\b|flclash/i);
 });
 
-test('Artifact verification locks 100 relays and all 34 standard exits', () => {
+test('Artifact verification locks the 80-100 relay floor and all 34 standard exits', () => {
   const verify = fs.readFileSync(path.resolve(here, '../scripts/verify-artifacts.mjs'), 'utf8');
-  assert.match(verify, /published !== 100/);
-  assert.match(verify, /members\.length !== 100/);
-  assert.match(verify, /new Set\(members\)\.size !== 100/);
+  assert.match(verify, /SWCC_CLOUD_MIN_PUBLISH \|\| 80/);
+  assert.match(verify, /published < minPublish \|\| freeStatus\.published > 100/);
+  assert.match(verify, /members\.length < minPublish \|\| members\.length > 100/);
+  assert.match(verify, /new Set\(members\)\.size !== members\.length/);
   assert.match(verify, /expectedStandard\.length !== 34/);
   const generate = fs.readFileSync(path.resolve(here, '../scripts/generate-free-once.mjs'), 'utf8');
-  assert.match(generate, /requireFinalCloudPass\(verification, candidateArtifact\.candidates, 100\)/);
+  assert.match(generate, /requireFinalCloudPass\(verification, candidateArtifact\.candidates, minPublish\)/);
   assert.match(generate, /const selected = enriched/);
 });
 

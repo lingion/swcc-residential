@@ -53,8 +53,9 @@ const standardHandoff = readJson(path.join(dataDir, 'residential-standard-exits.
 if (freeStatus && !freeStatus.ok) {
   errors.push(`free pool status is not ok: ${freeStatus.error || 'unknown error'}`);
 }
-if (freeStatus && freeStatus.published !== 100) {
-  errors.push(`free pool requires exactly 100 published nodes (published=${freeStatus.published})`);
+const minPublish = Number(process.env.SWCC_CLOUD_MIN_PUBLISH || 80);
+if (freeStatus && (freeStatus.published < minPublish || freeStatus.published > 100)) {
+  errors.push(`free pool requires ${minPublish}-100 published nodes (published=${freeStatus.published})`);
 }
 const cn = freeStatus?.cn_full_probe;
 if (!cn || cn.candidates !== freeStatus.probed || cn.checked !== cn.candidates || cn.missing !== 0) {
@@ -141,8 +142,8 @@ if (freeYaml) {
     errors.push(`free subscription is missing relay group '${FREE_RELAY_GROUP}'`);
   } else {
     const members = freeRelay.proxies || [];
-    if (members.length !== 100 || new Set(members).size !== 100) {
-      errors.push(`free relay group '${FREE_RELAY_GROUP}' requires exactly 100 unique members`);
+    if (members.length < minPublish || members.length > 100 || new Set(members).size !== members.length) {
+      errors.push(`free relay group '${FREE_RELAY_GROUP}' requires ${minPublish}-100 unique members`);
     }
     const nonFree = members.filter((name) => !String(name).startsWith('免费-'));
     if (nonFree.length > 0) {

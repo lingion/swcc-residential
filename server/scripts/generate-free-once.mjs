@@ -60,12 +60,13 @@ if (!freePool) {
     console.log(`[free-pool] loading mainland verification for all candidates...`);
     const candidateArtifact = JSON.parse(fs.readFileSync(process.env.GNS_FREE_CANDIDATES_JSON || '', 'utf8'));
     const verification = JSON.parse(fs.readFileSync(process.env.GNS_FREE_CN_RESULTS_JSON || '', 'utf8'));
-    requireFinalCloudPass(verification, candidateArtifact.candidates, 100);
+    const minPublish = Number(process.env.SWCC_CLOUD_MIN_PUBLISH || 80);
+    requireFinalCloudPass(verification, candidateArtifact.candidates, minPublish);
     const { probes: verifiedProbes, summary: cnFullSummary } = mergeFreePoolCnProbes(candidateArtifact.candidates, verification);
     const enriched = await enrichFreePoolProbes(verifiedProbes, intel);
     const selected = enriched;
-    if (selected.length !== 100 || new Set(selected.map((item) => item.meta.fingerprint)).size !== 100) {
-      throw new Error('The exact 100 cloud-verified identities must be preserved');
+    if (selected.length < minPublish || selected.length > 100 || new Set(selected.map((item) => item.meta.fingerprint)).size !== selected.length) {
+      throw new Error(`The ${minPublish}-100 cloud-verified identities must be preserved`);
     }
     const summary = summarizeFreePool(freePool, candidateArtifact.candidates, enriched, selected);
     summary.cn_full_probe = cnFullSummary;

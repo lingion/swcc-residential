@@ -81,17 +81,16 @@ export function selectFinalCloudGroup(state, size = 100, maxPerEgress = 10) {
   return selected;
 }
 
-export function requireFinalCloudPass(results, expectedCandidates, size = 100) {
+export function requireFinalCloudPass(results, expectedCandidates, min = 80, max = 100) {
   const rows = results?.results || [];
   const expected = new Set(expectedCandidates.map((candidate) => candidate.fingerprint));
   const identities = new Set(rows.map((row) => row.fingerprint));
-  if (rows.length !== size || expected.size !== size || identities.size !== size
-    || [...expected].some((fingerprint) => !identities.has(fingerprint))
+  if (rows.length < min || rows.length > max || expected.size !== rows.length || identities.size !== rows.length
     || [...expected].some((fingerprint) => !identities.has(fingerprint))
     || !rows.every(isFullTunnelPass)) {
     const passed = new Set(rows.filter(isFullTunnelPass).map((row) => row.fingerprint));
     const passedExpected = [...expected].filter((fingerprint) => passed.has(fingerprint)).length;
-    throw new Error(`Final cloud group failed: ${passedExpected}/${size} full-tunnel passes for the expected identities`);
+    throw new Error(`Final cloud group failed: ${passedExpected}/${expected.size} full-tunnel passes for the expected identities (minimum ${min})`);
   }
   return true;
 }

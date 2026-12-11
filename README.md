@@ -14,7 +14,8 @@ Key capabilities:
 
 - **Dual-core profile parity:** Generates synchronized **Mihomo YAML** and **sing-box 1.12+ JSON** (using remote `.srs` rule sets, modern DNS server structs, `default_domain_resolver`, and action-based sniffing) from a single probe pass, verified natively by `mihomo -t` and `sing-box check`.
 - **Mainland-first traffic governance:** Prioritizes domestic direct routing for LAN, Mainland domains/IPs, localized Microsoft/Apple Mainland services, and Android FCM push channels to minimize latency and avoid unnecessary international hops.
-- **Multi-service egress verification:** Independently probes egress IP consensus, multi-round stability, IPv6 cleanliness, TLS handshake integrity, and service-level availability for international developer and AI research platforms (**OpenAI / GPT**, **Claude**, **Gemini**, **AntiGravity**, and **Google**).
+- **Multi-service egress verification:** Independently probes egress IP consensus, multi-round stability, IPv6 cleanliness, TLS handshake integrity, and service-level availability for international developer and AI research platforms (**OpenAI / GPT**, **Claude**, **Gemini**, **AntiGravity**, **Google**, and other AI services).
+- **Dedicated international service routing:** Routes WorkBuddy / CodeBuddy `.ai` domains, Linux.do, and Meta services through dedicated groups before broad China or Google rules; `.cn` and other mainland-branded domains retain direct routing.
 - **Optional residential egress screening:** Validates operator-supplied exits through real proxy connections, multiple connectivity targets, offline ASN/anonymity intelligence, PTR evidence, egress-IP deduplication, and a configurable standard-pool limit.
 - **Transparent proxy ready:** Exposes `mixed` (`7890`), `redirect` (`7892`), `tproxy` (`7893`), DNS (`1053`), domain sniffing, and Clash API (`127.0.0.1:9090`) out of the box for Linux/Android TPROXY deployments (e.g., Box for Root, Surfing, AsteriskMETA, Zashboard).
 
@@ -50,7 +51,7 @@ All candidate nodes are probed through isolated single-node runtime instances. N
 | **LAN & Mainland Direct** | Private CIDRs, `LAN`, and `geosite:cn` match early and route to `国内直连` (`DIRECT`); `geoip:cn` catches remaining domestic IP traffic after all service rules. |
 | **Microsoft & Apple** | Mainland subsets (`microsoft@cn`, `apple@cn`) and explicit `.cn` / `.com.cn` endpoints stay `国内直连`; global endpoints route through dedicated `微软` and `Apple` groups. |
 | **Android Push (FCM)** | `googlefcm`, `fcm.googleapis.com`, and `mtalk` persistent endpoints match `FCM` before broad Google rules, defaulting to `国内直连` and switchable in the client. |
-| **International Developer & AI Services** | Strictly ordered: `AntiGravity` -> `Gemini` -> `Claude` -> `GPT` -> `YouTube` / `Google` / `Telegram` / `GitHub`. Unmatched overseas traffic enters `漏网之鱼` (never leaks to `DIRECT`). |
+| **International Developer & AI Services** | Strictly ordered: WorkBuddy / CodeBuddy and dedicated AI services (`AI-Other`) -> `AntiGravity` -> `Gemini` -> `Claude` -> `GPT` -> `Linux.do` / `Meta` / `YouTube` / `Google` / `Telegram` / `GitHub`. Unmatched overseas traffic enters `漏网之鱼` (never leaks to `DIRECT`). |
 
 See [Mihomo builder](server/src/groups.mjs), [sing-box builder](server/src/singbox.mjs), and [routing sources](server/RULE-SOURCES.md).
 

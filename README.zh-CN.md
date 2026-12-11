@@ -17,6 +17,7 @@
 - **中国大陆场景深度定制**：国内局域网、主流中文互联网、`Microsoft@cn`、`Apple@cn` 及 Android FCM 推送通道优先「国内直连」，最大限度保障本土业务低延迟与稳定性；国际研发与科研服务按需精细分流。
 - **Mihomo + sing-box 1.12+ 双内核全对齐**：一次云端实测同步产出 Mihomo YAML 与 sing-box 1.12+ JSON（完整支持远端 `.srs` 二进制规则集、1.12+ 新版 DNS 结构体、`default_domain_resolver` 与路由层域名嗅探），CI 阶段同时执行 `mihomo -t` 与 `sing-box check` 原生校验。
 - **多维度服务可用性实测与失败关闭**：围绕 **GPT (OpenAI)**、**Claude**、**AntiGravity**、**Gemini**、**Google** 建立独立探测管线，自动剔除 TLS 握手重置（`ECONNRESET`）、443 超时、出口漂移与地区不兼容节点。
+- **国际化 AI 与开发者服务专属分流**：WorkBuddy / CodeBuddy `.ai` 国际域名、Linux.do 与 Meta 等服务使用独立分组，优先于宽泛中国大陆或 Google 规则；含 `.cn` 的本土域名仍保留国内直连。
 - **可选家宽出口与多源纯净度筛选**：通过真实代理连接、多目标连通性、离线 ASN/匿名代理情报、PTR 证据和出口 IP 去重，筛选使用者自行配置的家宽出口。
 - **透明代理与现代化面板原生兼容**：内置 `mixed (7890)`、`redirect (7892)`、`tproxy (7893)`、DNS (`1053`)、域名嗅探与 `127.0.0.1:9090` 控制接口，适配 Linux/Android 端 TPROXY 透明代理（Box for Root / Surfing / AsteriskMETA）及 Zashboard 面板。
 
@@ -52,7 +53,7 @@
 | **局域网与本土直连** | 私有网段、`LAN` 与 `geosite:cn` 最先命中「国内直连」；所有海外业务规则之后再由 `geoip:cn` 兜底剩余国内 IP |
 | **Microsoft 与 Apple** | 命中大陆子集（`microsoft@cn`、`apple@cn`）及明确的中国大陆域名（`azure.cn`、`apple.com.cn` 等）走「国内直连」；国际区服务分别归入「微软」「Apple」独立组 |
 | **Android 推送（FCM）** | `googlefcm`、`fcm.googleapis.com` 与 `mtalk` 长连接先于宽泛 Google 规则命中「FCM」，默认「国内直连」，支持客户端随时切换 |
-| **国际科研与开发服务** | 严格按优先级匹配：`AntiGravity` -> `Gemini` -> `Claude` -> `GPT` -> `YouTube` / `Google` / `Telegram` / `GitHub`；未匹配海外流量归入「漏网之鱼」（严禁泄漏至 `DIRECT`） |
+| **国际科研与开发服务** | 严格按优先级匹配：WorkBuddy / CodeBuddy 与其他 AI 服务（`AI-Other`） -> `AntiGravity` -> `Gemini` -> `Claude` -> `GPT` -> `Linux.do` / `Meta` / `YouTube` / `Google` / `Telegram` / `GitHub`；未匹配海外流量归入「漏网之鱼」（严禁泄漏至 `DIRECT`） |
 
 完整规则实现见 [Mihomo 分组构建器](server/src/groups.mjs)、[sing-box 构建器](server/src/singbox.mjs) 及 [分流规则来源说明](server/RULE-SOURCES.md)。
 

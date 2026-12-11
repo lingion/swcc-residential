@@ -7,6 +7,8 @@ on:
       - 'server/**'
       - '.github/workflows/deploy-gns-container.yml'
   workflow_dispatch:
+  schedule:
+    - cron: '0 * * * *'
 
 concurrency:
   # The group must include the ref. A shared group cancels a branch run when
@@ -19,13 +21,103 @@ permissions:
   contents: read
 
 jobs:
+  candidates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - working-directory: server
+        run: npm ci
+      - working-directory: server
+        run: node --test
+      - name: Restore public source history
+        uses: actions/cache@v4
+        with:
+          path: server/data/free-history
+          key: free-history-v1-${{ github.run_id }}
+          restore-keys: free-history-v1-
+      - name: Export long-lived free candidates
+        working-directory: server
+        env:
+          GNS_FREE_POOL_JSON: ${{ secrets.GNS_FREE_POOL_JSON }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/generate-free-candidates.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: free-candidates-${{ github.run_id }}
+          path: server/data/free-candidates.json
+          if-no-files-found: error
+          retention-days: 1
+
+  verify-cloud:
+    needs: candidates
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    outputs:
+      ready: ${{ steps.cloud-gate.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - working-directory: server
+        run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: free-candidates-${{ github.run_id }}
+          path: server/data
+      - name: Restore Linux Mihomo
+        id: bin-cache
+        uses: actions/cache@v4
+        with:
+          path: server/bin/mihomo
+          key: cloud-mihomo-v1-${{ hashFiles('server/tools/fetch-mihomo-linux.sh') }}
+      - name: Fetch and verify Linux Mihomo
+        if: steps.bin-cache.outputs.cache-hit != 'true'
+        working-directory: server
+        run: ./tools/fetch-mihomo-linux.sh
+      - name: Restore resumable cloud verification state
+        uses: actions/cache@v4
+        with:
+          path: server/data/free-cloud-state.json
+          key: free-cloud-state-v1-${{ github.run_id }}
+          restore-keys: free-cloud-state-v1-
+      - name: Collect, independently recheck and verify the same 100-node group
+        id: cloud-gate
+        working-directory: server
+        env:
+          GNS_FREE_CANDIDATES_JSON: ${{ github.workspace }}/server/data/free-candidates.json
+          MIHOMO_BIN: ${{ github.workspace }}/server/bin/mihomo
+        run: node scripts/verify-free-cloud.mjs
+      - uses: actions/upload-artifact@v4
+        if: steps.cloud-gate.outputs.ready == 'true'
+        with:
+          name: free-cloud-final-${{ github.run_id }}
+          path: |
+            server/data/free-candidates-final.json
+            server/data/free-cn-results-final.json
+          if-no-files-found: error
+          retention-days: 1
+
   deploy:
+    needs: [candidates, verify-cloud]
+    if: needs.verify-cloud.outputs.ready == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
 
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: free-cloud-final-${{ github.run_id }}
+          path: server/data
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -125,7 +217,8 @@ jobs:
         env:
           GNS_FREE_POOL_JSON: ${{ secrets.GNS_FREE_POOL_JSON }}
           GNS_RESIDENTIAL_JSON: ${{ secrets.GNS_RESIDENTIAL_JSON }}
-          GLOBALPING_API_TOKEN: ${{ secrets.GLOBALPING_API_TOKEN }}
+          GNS_FREE_CANDIDATES_JSON: ${{ github.workspace }}/server/data/free-candidates-final.json
+          GNS_FREE_CN_RESULTS_JSON: ${{ github.workspace }}/server/data/free-cn-results-final.json
         run: |
           set -euo pipefail
           RESIDENTIAL_OPENASN_MMDB="$GITHUB_WORKSPACE/server/data/ip-intel/openasn.mmdb" \

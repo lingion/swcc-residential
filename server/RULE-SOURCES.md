@@ -1,6 +1,6 @@
 # 分流规则来源与实现边界
 
-核对日期：2026 年 11 月 27 日。
+核对日期：2026 年 12 月 11 日。
 
 ## 官方资料
 
@@ -28,6 +28,8 @@
 ## 当前实现
 
 - `Claude` 规则独立走 `Claude` 组；只允许同时通过四个 Claude 端点、出口国家、IP 共识、稳定性和 IPv6 纯度硬门的节点进入 `Claude-严选`。
+- WorkBuddy 与 CodeBuddy 的国际 `.ai` 域名（`workbuddy.ai`、`codebuddy.ai`）在 Mihomo 与 sing-box 中都优先进入 `AI-Other`，避免被 GeoSite 中国大陆规则误判；对应的 `.cn` 本土域名不使用此规则，继续走国内直连。
+- `AI-Other` 的候选池排除 OpenAI 与 Anthropic 支持地区外的出口；Linux.do 与 Meta 使用独立分组，并在宽泛 Google 规则之前匹配。
 - `FCM` 规则排在宽泛 Google 规则之前，避免 FCM 长连接被 Google 总组吞掉。
 - FCM 组默认首选 `国内直连`：Firebase 官方说明 Android 推送长连接不能通过网络代理，代理只保留为注册/API 等流量的手动备用路径。
 - Microsoft 和 Apple 的 `@cn` geosite 规则与中国域名规则先于各自海外大组；未被中国子集明确覆盖的全球服务进入独立组。

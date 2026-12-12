@@ -112,6 +112,21 @@ test('Relay candidates drop half-filled credentials and broken endpoints', () =>
   assert.deepEqual(candidates, []);
 });
 
+test('Anonymous http and socks relays stay eligible; only half credential pairs drop', () => {
+  // Free feeds routinely publish unauthenticated http/socks exits. The
+  // documented rule rejects only half-filled credential pairs, so a node
+  // with no credentials at all must survive the relay screen.
+  const candidates = selectRelayCandidates({
+    proxies: [
+      { name: 'anon-http', type: 'http', server: 'a.example.com', port: 8080 },
+      { name: 'anon-socks', type: 'socks5', server: 'b.example.com', port: 1080 },
+      { name: 'half-http', type: 'http', server: 'c.example.com', port: 8080, username: 'u' },
+      { name: 'half-pass', type: 'socks5', server: 'd.example.com', port: 1080, password: 'p' },
+    ],
+  });
+  assert.deepEqual(candidates.map((item) => item.name), ['anon-http', 'anon-socks']);
+});
+
 test('The relay limit keeps the published ranking order', () => {
   const candidates = selectRelayCandidates(freeYamlConfig(), { limit: 1 });
   assert.equal(candidates.length, 1);

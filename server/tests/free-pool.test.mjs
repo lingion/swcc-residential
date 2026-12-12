@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 
 import { ConfigValidator } from '../src/validator.mjs';
 import {
   buildFreePoolConfig,
   collectFreePoolCandidates,
   countryLabel,
+  fetchFreeFeedText,
   fillFreePool,
   normalizeFreeNode,
   normalizeFreePoolConfig,
@@ -109,6 +111,66 @@ test('Free pool collection honours the per-source limit', async () => {
   assert.equal(candidates.length, 6);
   assert.equal(perSource.a.kept, 3);
   assert.equal(perSource.b.kept, 3);
+});
+
+test('Free feed fetch retries a transient reset without any proxy configured', async () => {
+  const saved = {
+    GNS_FREE_POOL_PROXY: process.env.GNS_FREE_POOL_PROXY,
+    HTTPS_PROXY: process.env.HTTPS_PROXY,
+    https_proxy: process.env.https_proxy,
+  };
+  delete process.env.GNS_FREE_POOL_PROXY;
+  delete process.env.HTTPS_PROXY;
+  delete process.env.https_proxy;
+  let hits = 0;
+  const payload = 'proxies:\n  - {name: live-node, type: trojan, server: a.example.com, port: 443, password: pw}\n';
+  const server = http.createServer((req, res) => {
+    hits += 1;
+    if (hits === 1) {
+      // Public feeds reset connections often; the first attempt dies mid-flight.
+      req.socket.destroy();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/yaml' });
+    res.end(payload);
+  });
+  try {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${server.address().port}/feed.yaml`;
+    const text = await fetchFreeFeedText(url, false);
+    assert.equal(text, payload, 'the retry after a transient reset must return the feed body');
+    assert.ok(hits >= 2, 'the fetch must retry instead of failing on the first reset');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('Free feed fetch surfaces the real network error when no proxy is configured', async () => {
+  const saved = {
+    GNS_FREE_POOL_PROXY: process.env.GNS_FREE_POOL_PROXY,
+    HTTPS_PROXY: process.env.HTTPS_PROXY,
+    https_proxy: process.env.https_proxy,
+  };
+  delete process.env.GNS_FREE_POOL_PROXY;
+  delete process.env.HTTPS_PROXY;
+  delete process.env.https_proxy;
+  try {
+    // Port 9 (discard) on loopback refuses connections: the reported error must
+    // describe the connection failure, never a proxy-construction failure.
+    await assert.rejects(
+      fetchFreeFeedText('http://127.0.0.1:9/feed.yaml', false),
+      (err) => !/Proxy uri is mandatory/.test(err.message),
+    );
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });
 
 test('Free pool fill interleaves live candidates from every source by delay', () => {
@@ -512,4 +574,62 @@ test('Free pool config attaches standard residential exits via free relay and ex
 
   const selector = config['proxy-groups'].find((g) => g.name === '免费节点选择');
   assert.equal(selector.proxies[0], '家宽-标准-自动', 'standard residential auto group should be the default choice');
+});
+
+test('Free pool DNS resolves foreign names through proxies and mainland names domestically', () => {
+  // Plain UDP resolvers (1.1.1.1/8.8.8.8) from mainland China return poisoned
+  // answers for blocked domains. The free subscription targets the same
+  // mainland clients as the main one, so it must follow the main profile's
+  // DNS contract: foreign names via proxied DoH, mainland names real-IP.
+  const selected = [{
+    ok: true,
+    egress_ip: '203.0.113.10',
+    purity: { score: 80, country_code: 'JP', reasons: [] },
+    meta: {
+      sourceName: 'free-jp',
+      proxyDict: { name: 'free-jp', type: 'trojan', server: 'jp.example.com', port: 443, password: 'pw' },
+    },
+  }];
+  const config = buildFreePoolConfig(selected);
+  const dns = config.dns;
+  assert.equal(dns['respect-rules'], true, 'foreign DNS queries must follow the routing rules through the proxy');
+  assert.ok(
+    dns.nameserver.every((server) => String(server).startsWith('https://')),
+    'nameserver must be DoH so queries can ride the proxy tunnel',
+  );
+  assert.ok(
+    !dns.nameserver.some((server) => /doh\.pub|223\.5\.5\.5|119\.29\.29\.29/.test(String(server))),
+    'nameserver must not contain domestic resolvers that win the race with poisoned answers',
+  );
+  assert.ok(Array.isArray(dns['proxy-server-nameserver']) && dns['proxy-server-nameserver'].length > 0);
+  assert.ok(Array.isArray(dns['direct-nameserver']) && dns['direct-nameserver'].length > 0);
+  assert.ok(dns['fake-ip-filter'].includes('geosite:cn'), 'mainland domains must resolve to real IPs');
+});
+
+test('Free pool home-exit groups use the relaxed anti-flap interval and tolerance', () => {
+  // The residential edition deliberately relaxed the home-exit auto groups to
+  // interval 600s / tolerance 250ms (commit 2447929) because home broadband
+  // latency naturally fluctuates; the free subscription attaches the same
+  // exits and must not reintroduce the churny 300s/50ms defaults.
+  const selected = [{
+    ok: true,
+    egress_ip: '203.0.113.10',
+    purity: { score: 80, country_code: 'JP', reasons: [] },
+    meta: {
+      sourceName: 'free-jp',
+      proxyDict: { name: 'free-jp', type: 'trojan', server: 'jp.example.com', port: 443, password: 'pw' },
+    },
+  }];
+  const config = buildFreePoolConfig(selected, {
+    standardExits: [
+      { id: 'std-us', host: 'us.home.example', port: 7149, tier: 'standard', region: 'US', scheme: 'https' },
+      { id: 'std-jp', host: 'jp.home.example', port: 7149, tier: 'standard', region: 'JP', scheme: 'https' },
+    ],
+  });
+  const homeGroups = config['proxy-groups'].filter((g) => g.name.startsWith('家宽-'));
+  assert.ok(homeGroups.length >= 3, 'two region groups plus the standard top group');
+  for (const group of homeGroups) {
+    assert.equal(group.interval, 600, `group ${group.name} must health-check every 600s`);
+    assert.equal(group.tolerance, 250, `group ${group.name} must tolerate 250ms of natural jitter`);
+  }
 });

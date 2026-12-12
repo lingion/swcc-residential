@@ -7,7 +7,7 @@ import yaml from 'js-yaml';
 import { Agent, ProxyAgent, fetch } from 'undici';
 
 import { Parser } from './parser.mjs';
-import { Normalizer } from './normalizer.mjs';
+import { Normalizer, dedupeTruncatedName } from './normalizer.mjs';
 import { scorePurity } from './residential.mjs';
 
 // The free pool reuses the residential purity scorer so both paths apply the
@@ -247,7 +247,7 @@ function resolveProxyUrl() {
   return fromEnv.trim();
 }
 
-async function fetchText(url, skipVerify) {
+export async function fetchFreeFeedText(url, skipVerify) {
   const dispatcher = skipVerify ? new Agent({ connect: { rejectUnauthorized: false } }) : undefined;
   const proxyUrl = resolveProxyUrl();
   let proxyAgent = null;
@@ -271,7 +271,10 @@ async function fetchText(url, skipVerify) {
         lastError = err;
         // Some networks reset direct TLS to the feed hosts but reach them
         // through an HTTP proxy. Fall back to the proxy once before giving up.
-        if (attempt === 1 && !proxyAgent) {
+        // With no proxy configured there is nothing to fall back to: retry the
+        // direct fetch instead. Constructing ProxyAgent('') throws and used to
+        // abort the whole retry loop on the first transient failure.
+        if (attempt === 1 && !proxyAgent && proxyUrl) {
           proxyAgent = new ProxyAgent(proxyUrl);
           continue;
         }
@@ -297,7 +300,7 @@ async function fetchText(url, skipVerify) {
  * quickly, so the pool is filled after a health screen instead of being
  * padded with dead entries from the head of each file.
  */
-export async function collectFreePoolCandidates(config, { fetchImpl = fetchText } = {}) {
+export async function collectFreePoolCandidates(config, { fetchImpl = fetchFreeFeedText } = {}) {
   if (!config?.enabled) return { candidates: [], perSource: {}, errors: [] };
   const candidates = [];
   const seen = new Set();
@@ -877,7 +880,7 @@ export function buildFreePoolConfig(selected, {
     const egress = String(probe.egress_ip || '');
     const lastOctet = egress.includes('.') ? egress.split('.').pop() : egress.split(':').pop();
     let name = sanitizeName(`免费-${countryLabel(cc)}-${egress}-${String(index + 1).padStart(3, '0')}-${lastOctet}`);
-    while (seenNames.has(name)) name = `${name}-x`.slice(0, 62);
+    name = dedupeTruncatedName(name, seenNames);
     seenNames.add(name);
     node.name = name;
     node.udp = true;
@@ -928,8 +931,8 @@ export function buildFreePoolConfig(selected, {
       type: 'url-test',
       lazy: false,
       url: DELAY_TEST_URL,
-      interval: 300,
-      tolerance: 50,
+      interval: 600,
+      tolerance: 250,
       proxies: members,
     });
   }
@@ -943,8 +946,8 @@ export function buildFreePoolConfig(selected, {
       type: 'url-test',
       lazy: false,
       url: DELAY_TEST_URL,
-      interval: 300,
-      tolerance: 50,
+      interval: 600,
+      tolerance: 250,
       proxies: homeRegionGroups.map((g) => g.name),
     });
     homeExtraGroups.push(...homeRegionGroups);
@@ -1025,11 +1028,22 @@ export function buildFreePoolConfig(selected, {
     mode: 'rule',
     'log-level': 'warning',
     ipv6: false,
+    // Same mainland-egress DNS contract as the main subscription: plain UDP
+    // resolvers get poisoned answers for blocked domains, so foreign names
+    // resolve through proxied DoH (respect-rules) while mainland names keep
+    // real IPs via domestic resolvers for direct traffic.
     dns: {
       enable: true,
+      ipv6: false,
       'enhanced-mode': 'fake-ip',
       'fake-ip-range': '198.18.0.1/16',
-      nameserver: ['1.1.1.1', '8.8.8.8'],
+      'fake-ip-filter': ['geosite:cn', '*.lan', 'localhost.ptlogin2.qq.com', '+.stun.*.*', '+.stun.*.*.*'],
+      'fake-ip-filter-mode': 'blacklist',
+      'respect-rules': true,
+      nameserver: ['https://1.1.1.1/dns-query', 'https://dns.google/dns-query'],
+      'proxy-server-nameserver': ['223.5.5.5', '119.29.29.29'],
+      'direct-nameserver': ['https://doh.pub/dns-query', '223.5.5.5', '119.29.29.29'],
+      'direct-nameserver-follow-policy': false,
     },
     proxies,
     'proxy-groups': proxyGroups,

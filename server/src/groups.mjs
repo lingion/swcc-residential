@@ -1,3 +1,5 @@
+import { dedupeTruncatedName } from './normalizer.mjs';
+
 // Health-check URLs. Both kernels probe with HTTP HEAD, so any endpoint that
 // 404s on HEAD (e.g. chatgpt.com/cdn-cgi/trace) must not be used here.
 //
@@ -205,10 +207,7 @@ export class GroupBuilder {
       else if (grade === 'D') facLabel = res.asn > 0 ? `Unknown-AS${res.asn}` : `Unknown`;
 
       let baseName = sanitizeName(`${cc}-${city}-${facLabel}-${lastOctet}-${String(seq).padStart(2, '0')}`);
-      while (seenNames.has(baseName)) {
-        const alt = `${baseName}-x`;
-        baseName = alt.slice(0, 62);
-      }
+      baseName = dedupeTruncatedName(baseName, seenNames);
       seenNames.add(baseName);
 
       rawNode.name = baseName;
